@@ -22,3 +22,7 @@ input, select { background: #fff; border: 1px solid #94a3b8; border-radius: 7px;
 :host-context(html[data-theme="dark"]) label:not(.checkbox-row) { color: #aeb8c7; }
 @media (max-width: 1000px) { .tier-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) { .form-grid, .permission-grid { grid-template-columns: 1fr; } .section-heading { display: grid; } }
+.admin-save-bar { position: absolute; z-index: 20; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; max-width: calc(100% - 24px); width: max-content; padding: 12px; color: #0f172a; background: #fff; border: 1px solid #94a3b8; border-radius: 8px; box-shadow: 0 4px 20px #0003; }
+.admin-save-bar span { overflow-wrap: anywhere; }
+.admin-page.save-bar-visible { padding-bottom: 110px; }
+:host-context(html[data-theme="dark"]) .admin-save-bar { background: #1f2937; color: #e5e7eb; border-color: #64748b; }

@@ -1,10 +1,15 @@
 <app-menu active="admin" />
 <ion-content [scrollY]="true">
+  <aside class="admin-save-bar" slot="fixed" *ngIf="hasUnsavedChanges || saving || notice">
+    <span role="status" aria-live="polite">{{ saving ? "Saving admin settings..." : hasUnsavedChanges ? (error || "Unsaved admin settings") : notice }}</span>
+    <button class="mini-button primary" type="button" *ngIf="hasUnsavedChanges || saving" [disabled]="saving" (click)="save()">{{ saving ? "Saving..." : "Save Admin Settings" }}</button>
+    <button class="mini-button" type="button" *ngIf="notice && !hasUnsavedChanges && !saving" aria-label="Dismiss save confirmation" (click)="notice = ''">Dismiss</button>
+  </aside>
   <div class="site-page-frame">
-    <main class="page-shell admin-page">
+    <main class="page-shell admin-page" [class.save-bar-visible]="hasUnsavedChanges || saving || notice">
       <header><h1>Admin</h1><p class="muted">Manage how this server uses the bot.</p></header>
-      <p class="notice-panel" *ngIf="notice">{{ notice }}</p>
-      <p class="error-panel" *ngIf="error">{{ error }}</p>
+      <p class="notice-panel" role="status" *ngIf="notice && !hasUnsavedChanges">{{ notice }}</p>
+      <p class="error-panel" role="alert" *ngIf="error">{{ error }}</p>
 
       <ng-container *ngIf="data as admin">
         <section class="settings-panel">
@@ -18,6 +23,19 @@
           <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.discordEventPublishingEnabled" /> Publish website events and updates to Discord</label>
           <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.scheduledEventsEnabled" /> Allow event owners to publish scheduled events to the Discord calendar</label>
           <p class="muted">Disabled by default while the website workflow is being developed.</p>
+          <ng-container *ngIf="admin.settings.canConfigureEventArchive">
+            <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.lootReminderEnabled" /> Post one reminder before each automatic loot draw</label>
+            <label *ngIf="admin.settings.lootReminderEnabled">Reminder lead time
+              <select [(ngModel)]="admin.settings.lootReminderLeadHours">
+                <option [ngValue]="1">1 hour</option>
+                <option [ngValue]="2">2 hours</option>
+                <option [ngValue]="6">6 hours</option>
+              </select>
+            </label>
+            <p class="muted">Optional, per server. No mentions; posted in the loot pool's saved channel before its current deadline.</p>
+            <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.eventArchiveEnabled" /> Allow event owners and server administrators to delete completed events</label>
+            <p class="muted">Off by default. Deleted events are removed from regular lists. Only System Admin can recover deleted events for 30 days; after that they are permanently deleted.</p>
+          </ng-container>
           <div class="form-grid">
             <label>Event output method
               <select [(ngModel)]="admin.settings.eventOutputMode"><option value="channel">Dedicated channels</option><option value="thread">One thread per event</option></select>

@@ -70,6 +70,7 @@ const handleEventLeave = async (interaction: ButtonInteraction, eventId: string)
   await prisma.crewAssignment.deleteMany({
     where: {
       eventId,
+      event: { guildId: interaction.guildId ?? "", archived: false },
       discordUserId: interaction.user.id,
     },
   });

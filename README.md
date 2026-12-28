@@ -6,7 +6,7 @@
 
 Muster Command is a Discord bot and companion web application for gaming communities that run coordinated events. Inspired by large Star Citizen operations, it helps any community organize groups and roles, track attendance, and distribute shared event loot.
 
-**Project status:** Active development · **Version:** 1.1.0<br>
+**Project status:** Active development · **Version:** 1.1.1<br>
 **Official website:** [mustercommand.com](https://mustercommand.com)
 
 ## Official project

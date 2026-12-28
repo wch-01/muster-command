@@ -150,14 +150,17 @@ export const endEvent = async (eventId: string) => {
   const endedAt = new Date();
 
   return prisma.$transaction(async (tx) => {
-    const event = await tx.event.update({
-      where: { id: eventId },
+    // Claim the OPEN event exactly once. Repeating End must not reset or
+    // shorten a previously extended loot deadline.
+    const changed = await tx.event.updateMany({
+      where: { id: eventId, status: "OPEN", archived: false },
       data: { status: "CLOSED", endedAt },
-      include: eventInclude,
     });
+    if (!changed.count) return null;
+    const event = await tx.event.findUniqueOrThrow({ where: { id: eventId }, include: eventInclude });
 
     await tx.lootRaffle.updateMany({
-      where: { eventId },
+      where: { eventId, status: "OPEN" },
       data: {
         endsAt: new Date(endedAt.getTime() + event.lootDurationHours * 60 * 60 * 1000),
       },

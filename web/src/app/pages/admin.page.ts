@@ -1,5 +1,5 @@
 import { CommonModule } from "@angular/common";
-import { ChangeDetectorRef, Component, OnInit } from "@angular/core";
+import { ChangeDetectorRef, Component, HostListener, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { IonContent } from "@ionic/angular/standalone";
 import { AppMenuComponent } from "../components/app-menu.component";
@@ -27,17 +27,36 @@ export class AdminPage implements OnInit {
   saving = false;
   notice = "";
   error = "";
+  private savedSnapshot?: string;
 
   constructor(private readonly api: ApiService, private readonly changeDetector: ChangeDetectorRef) {}
 
   ngOnInit() { this.load(); }
 
+  get hasUnsavedChanges() {
+    return Boolean(this.data && this.savedSnapshot !== JSON.stringify(this.data.settings));
+  }
+
+  @HostListener("window:beforeunload", ["$event"])
+  onBeforeUnload(event: BeforeUnloadEvent) {
+    if (this.hasUnsavedChanges || this.saving) event.preventDefault();
+  }
+
+  canDeactivate() {
+    return !(this.hasUnsavedChanges || this.saving) ||
+      window.confirm("Leave Admin without saving all changes?");
+  }
+
   load() {
+    if (this.hasUnsavedChanges || this.saving) return;
     this.error = "";
     this.api.getAdmin().subscribe({
       next: (data) => {
         data.settings.scheduledEventsEnabled ??= false;
+        data.settings.lootReminderEnabled ??= false;
+        data.settings.lootReminderLeadHours ??= 2;
         this.data = data;
+        this.savedSnapshot = JSON.stringify(data.settings);
         this.loadChannels();
         this.changeDetector.detectChanges();
       },
@@ -57,7 +76,7 @@ export class AdminPage implements OnInit {
 
   toggle(values: string[], id: string, checked: boolean) {
     if (checked && !values.includes(id)) values.push(id);
-    if (!checked) values.splice(values.indexOf(id), 1);
+    if (!checked && values.includes(id)) values.splice(values.indexOf(id), 1);
   }
 
   tier2Has(command: string) {
@@ -76,16 +95,30 @@ export class AdminPage implements OnInit {
   removeManualUser(index: number) { this.data?.settings.templateControlUserIds.splice(index, 1); }
 
   save() {
-    if (!this.data) return;
+    if (!this.data || this.saving) return;
     this.saving = true;
     this.notice = "";
     this.error = "";
-    const settings: AdminSettings = {
-      ...this.data.settings,
-      templateControlUserIds: this.data.settings.templateControlUserIds.map((value) => value.trim()).filter(Boolean),
-    };
+    // Take an independent snapshot so edits made during the request remain unsaved.
+    const snapshot = JSON.stringify(this.data.settings);
+    const settings = JSON.parse(snapshot) as AdminSettings;
+    settings.templateControlUserIds = settings.templateControlUserIds.map((value) => value.trim()).filter(Boolean);
     this.api.saveAdmin(settings).subscribe({
-      next: () => { this.saving = false; this.notice = "Admin settings saved."; this.changeDetector.detectChanges(); },
+      next: ({ ok }) => {
+        this.saving = false;
+        if (!ok) {
+          this.error = "Admin settings could not be saved.";
+        } else {
+          if (this.data && snapshot === JSON.stringify(this.data.settings)) {
+            this.data.settings = settings;
+            this.savedSnapshot = JSON.stringify(settings);
+          } else {
+            this.savedSnapshot = snapshot;
+          }
+          this.notice = "Admin settings saved.";
+        }
+        this.changeDetector.detectChanges();
+      },
       error: (error) => { this.saving = false; this.error = error.error?.error ?? "Admin settings could not be saved."; this.changeDetector.detectChanges(); },
     });
   }

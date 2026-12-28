@@ -1,0 +1,5 @@
+ALTER TABLE "Event" ADD COLUMN "archived" BOOLEAN NOT NULL DEFAULT false,
+ ADD COLUMN "archivedAt" TIMESTAMP(3),
+ ADD COLUMN "archivedById" TEXT,
+ ADD COLUMN "restoredAt" TIMESTAMP(3),
+ ADD COLUMN "restoredById" TEXT;

@@ -1,6 +1,6 @@
 {
   "name": "muster-command",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "commands:deploy": "tsx src/deploy-commands.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push --accept-data-loss",
-    "test": "tsx --test src/command-access.test.ts src/event-input.test.ts src/calendar-input.test.ts src/events/discord-calendar.test.ts web/src/app/utils/event-publishing.test.ts src/event-groups.test.ts src/events/event-views.test.ts src/events/schedule-conflicts.test.ts src/loot/loot-eligibility.test.ts src/loot/loot-rules.test.ts web/src/app/utils/event-time.test.ts src/settings-store.test.ts",
+    "test": "tsx --test src/command-access.test.ts src/event-input.test.ts src/calendar-input.test.ts src/events/discord-calendar.test.ts web/src/app/utils/event-publishing.test.ts src/event-groups.test.ts src/events/event-views.test.ts src/events/schedule-conflicts.test.ts src/loot/loot-eligibility.test.ts src/loot/loot-rules.test.ts web/src/app/utils/event-time.test.ts src/settings-store.test.ts src/events/event-archive.test.ts web/src/app/utils/loot-countdown.test.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },

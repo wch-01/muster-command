@@ -19,7 +19,7 @@ export const routes: Routes = [
   { path: "events/:id", component: EventDetailPage },
   { path: "templates", component: TemplatesPage },
   { path: "bot-commands", component: BotCommandsPage },
-  { path: "admin", component: AdminPage },
+  { path: "admin", component: AdminPage, canDeactivate: [(page: AdminPage) => page.canDeactivate()] },
   { path: "system-admin", component: SystemAdminPage },
   { path: "login", component: LoginPage },
   { path: "about", component: PublicInfoPage, data: { page: "about" } },

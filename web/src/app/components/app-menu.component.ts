@@ -87,6 +87,8 @@ export class AppMenuComponent implements OnInit {
       return;
     }
 
+    // Restore the display in case a dirty page prevents the navigation.
+    (event.target as HTMLSelectElement).value = this.selectedGuildId;
     const returnTo = `${window.location.pathname}${window.location.search}`;
     window.location.href = `/active-server?guildId=${encodeURIComponent(value)}&returnTo=${encodeURIComponent(returnTo)}`;
   }

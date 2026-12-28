@@ -6,7 +6,7 @@
     <app-event-tabs [active]="mode === 'active' ? 'active-events' : 'past-events'" />
 
     <div *ngIf="mode === 'past'" class="past-filters" role="group" aria-label="Filter past events">
-      <button *ngFor="let item of filters" class="mini-button" type="button"
+      <button *ngFor="let item of visibleFilters" class="mini-button" type="button"
         [class.primary]="filter === item" [attr.aria-pressed]="filter === item"
         (click)="selectScope(item.scope)">{{ item.label }}</button>
     </div>
@@ -29,6 +29,8 @@
           <span class="event-title">
             <span class="event-name">{{ event.name }}</span>
             <small>Created by {{ event.createdByName }}</small>
+            <small *ngIf="mode === 'past'"><strong>{{ lootCountdownLabel(event) }}</strong></small>
+            <small *ngIf="mode === 'past' && event.raffles[0]?.endsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">Deadline {{ event.raffles[0].endsAt | dateTime24 }} (local time)</small>
           </span>
           <span class="group-counts">
             {{ activityGroups(event, "FLEET").length }} fleet{{ activityGroups(event, "FLEET").length === 1 ? "" : "s" }} ·
@@ -40,6 +42,8 @@
         <div class="accordion-actions">
           <button class="mini-button primary" type="button" (click)="openEvent(event.id)">View</button>
           <button class="mini-button loot-button" type="button" (click)="openEvent(event.id, true)">Loot</button>
+          <button *ngIf="event.canArchive" class="mini-button" type="button" [disabled]="archiveBusy" (click)="archiveEvent(event)">Delete</button>
+          <button *ngIf="event.archived && canViewArchive" class="mini-button" type="button" [disabled]="archiveBusy" (click)="archiveEvent(event, true)">Restore</button>
         </div>
       </div>
 
@@ -48,6 +52,8 @@
           <div>
             <p class="muted"><span *ngIf="event.startsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">{{ event.startsAt | dateTime24 }} (local time)</span><span *ngIf="!event.startsAt">No start time</span></p>
             <p *ngIf="event.description">{{ event.description }}</p>
+            <p class="muted" *ngIf="event.archiveBlockedReason && !event.archived">{{ event.archiveBlockedReason }}</p>
+            <p class="muted" *ngIf="event.archived && event.archivedAt">Deleted {{ event.archivedAt | dateTime24 }} by Discord user {{ event.archivedById }}</p><p class="muted" *ngIf="event.archived && event.archiveExpiresAt">Recovery expires {{ event.archiveExpiresAt | dateTime24 }} (local time).</p>
           </div>
         </header>
 

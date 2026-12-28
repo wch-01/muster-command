@@ -1,5 +1,6 @@
 import { HttpClient } from "@angular/common/http";
 import { Injectable } from "@angular/core";
+import type { LootRaffleTiming } from "../utils/loot-countdown";
 
 export type EventMember = {
   id: string;
@@ -35,14 +36,20 @@ export type LootItem = {
 export type LootRaffle = {
   id: string;
   eventId: string;
-  status: "OPEN" | "DRAWN";
-  endsAt: string | null;
   items: LootItem[];
-};
+} & LootRaffleTiming;
 
 export type EventSummary = CalendarFields & {
   guildId?: string;
   scheduledEventError?: string | null;
+  archived?: boolean;
+  archivedAt?: string | null;
+  archiveExpiresAt?: string | null;
+  archivedById?: string | null;
+  restoredAt?: string | null;
+  restoredById?: string | null;
+  canArchive?: boolean;
+  archiveBlockedReason?: string | null;
   id: string;
   createdById: string;
   createdByName: string;
@@ -51,6 +58,8 @@ export type EventSummary = CalendarFields & {
   logoUrl: string | null;
   startsAt: string | null;
   status: "OPEN" | "CLOSED";
+  endedAt?: string | null;
+  lootExtensionWarning?: string;
   lootDurationHours: number;
   resourceLootPolicy: ResourceLootPolicy;
   resourceInstructions: string | null;
@@ -69,7 +78,7 @@ export type EventSummary = CalendarFields & {
     capacity: number;
     assignments: Array<{ discordUserId: string; discordTag: string }>;
   }>;
-  raffles: Array<{ items: unknown[] }>;
+  raffles: Array<LootRaffleTiming & { items: unknown[] }>;
 };
 
 export type EventDetails = EventSummary & {
@@ -139,6 +148,7 @@ export type EventUpdate = CalendarFields & {
   name: string;
   description: string;
   startsAt: string | null;
+  lootDurationHours?: number;
 };
 
 export type CreateEventInput = CalendarFields & {
@@ -272,6 +282,10 @@ export type ServerProfile = {
 
 export type AdminSettings = {
   scheduledEventsEnabled: boolean;
+  lootReminderEnabled: boolean;
+  lootReminderLeadHours: 1 | 2 | 6;
+  eventArchiveEnabled?: boolean;
+  canConfigureEventArchive?: boolean;
   discordEventPublishingEnabled: boolean;
   eventOutputMode: "channel" | "thread";
   eventOutputChannelId: string;
@@ -367,6 +381,10 @@ export class ApiService {
     return this.http.request<EventDetails>("DELETE", `/api/loot/items/${itemId}`, {
       body: {},
     });
+  }
+
+  extendLoot(eventId: string, expectedEndsAt: string, hours: number) {
+    return this.http.post<EventDetails>(`/api/events/${eventId}/loot/extend`, { expectedEndsAt, hours });
   }
 
   drawLoot(eventId: string) {

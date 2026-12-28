@@ -17,11 +17,11 @@
         <ion-button *ngIf="event.isOwner" color="danger" fill="outline" (click)="endEvent()" [disabled]="event.status !== 'OPEN' || busyAction === 'end'">
           {{ busyAction === "end" ? "Ending..." : "End Event" }}
         </ion-button>
-        <ion-button fill="outline" color="medium" (click)="leaveEvent()" [disabled]="busyAction === 'leave'">
+        <ion-button *ngIf="!event.archived" fill="outline" color="medium" (click)="leaveEvent()" [disabled]="busyAction === 'leave'">
           {{ busyAction === "leave" ? "Leaving..." : "Leave Event" }}
         </ion-button>
         <ion-button fill="outline" (click)="loadEvent()">Refresh</ion-button>
-        <span class="status-pill">{{ event.status }}</span>
+        <span class="status-pill">{{ event.archived ? "DELETED (read-only)" : event.status }}</span>
       </div>
     </section>
 
@@ -40,6 +40,12 @@
           <legend>Edit event</legend>
           <label>Event name<input required [(ngModel)]="form.name" /></label>
           <label>Description<textarea rows="4" [(ngModel)]="form.description"></textarea></label>
+          <label>Loot claim window
+            <select [(ngModel)]="form.lootDurationHours">
+              <option [ngValue]="24">24 hours after event end</option>
+              <option [ngValue]="48">48 hours after event end</option>
+            </select>
+          </label>
           <mc-local-date-time-input [(ngModel)]="form.startsAt" />
           <p *ngIf="calendarChecked && !calendarEnabled && event.scheduledEventId">An admin must enable Discord calendar publishing for this server before you can edit this linked event.</p>
           <mc-calendar-fields *ngIf="calendarEnabled" [fields]="form" [linked]="!!event.scheduledEventId" />
@@ -90,13 +96,13 @@
             </span>
             <span class="accordion-summary">
               <span>{{ groupAssigned(group.id) }}/{{ groupCapacity(group.id) }} assigned</span>
-              <ion-badge *ngIf="hasMyActivityAssignment(group.id)" color="primary">Your fleet</ion-badge>
+              <ion-badge *ngIf="hasMyActivityAssignment(group.id) && !event.archived" color="primary">Your fleet</ion-badge>
               <ion-badge *ngIf="groupConflict(group.id) && !hasMyActivityAssignment(group.id)" color="danger">Conflict</ion-badge>
             </span>
           </button>
 
           <div class="accordion-content" *ngIf="groupExpanded(group.id)">
-            <div class="activity-actions" *ngIf="hasMyActivityAssignment(group.id)">
+            <div class="activity-actions" *ngIf="hasMyActivityAssignment(group.id) && !event.archived">
               <ion-button size="small" fill="outline" color="medium" (click)="leaveActivityGroup(group)" [disabled]="busyAction === 'leave-group-' + group.id">
                 {{ busyAction === "leave-group-" + group.id ? "Leaving..." : "Leave This Fleet" }}
               </ion-button>
@@ -137,7 +143,7 @@
             <span class="accordion-summary"><span>{{ groupAssigned(group.id) }}/{{ groupCapacity(group.id) }} assigned</span><ion-badge *ngIf="hasMyActivityAssignment(group.id)" color="primary">Your team</ion-badge><ion-badge *ngIf="groupConflict(group.id) && !hasMyActivityAssignment(group.id)" color="danger">Conflict</ion-badge></span>
           </button>
           <div class="accordion-content" *ngIf="groupExpanded(group.id)">
-            <div class="activity-actions" *ngIf="hasMyActivityAssignment(group.id)">
+            <div class="activity-actions" *ngIf="hasMyActivityAssignment(group.id) && !event.archived">
               <ion-button size="small" fill="outline" color="medium" (click)="leaveActivityGroup(group)" [disabled]="busyAction === 'leave-group-' + group.id">{{ busyAction === "leave-group-" + group.id ? "Leaving..." : "Leave This Ground Team" }}</ion-button>
             </div>
             <p class="timing-note" *ngIf="group.timingNote && group.scheduleMode !== 'AS_DIRECTED'">{{ group.timingNote }}</p>
@@ -190,9 +196,9 @@
     <header class="loot-header">
       <div>
         <h2>Loot for {{ event.name }}</h2>
-        <p class="muted" *ngIf="raffle?.endsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">Ends {{ raffle?.endsAt | dateTime24 }} (local time)</p>
+        <p><strong>{{ lootCountdownLabel }}</strong></p>
+        <p class="muted" *ngIf="raffle?.endsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">Deadline {{ raffle?.endsAt | dateTime24 }} (local time)</p>
         <p class="muted" *ngIf="raffle?.status === 'OPEN' && !raffle?.endsAt">Loot timer starts when the event is ended.</p>
-        <p class="muted" *ngIf="raffle?.status === 'DRAWN'">This loot pool has been drawn.</p>
       </div>
       <div class="toolbar-actions">
         <ion-badge *ngIf="event.isOwner" color="success">{{ bidProgress }} Participants Bid</ion-badge>
@@ -202,6 +208,16 @@
         <ion-button fill="clear" color="medium" (click)="lootOpen = false">Close</ion-button>
       </div>
     </header>
+
+    <section class="loot-guidance" *ngIf="lootExtensionOptions.length">
+      <label>Extend bidding
+        <select [(ngModel)]="lootExtensionHours" [disabled]="busyAction === 'extend-loot'">
+          <option *ngFor="let hours of lootExtensionOptions" [ngValue]="hours">+{{ hours }}h</option>
+        </select>
+      </label>
+      <ion-button size="small" fill="outline" (click)="extendLoot()" [disabled]="!!busyAction || !lootExtensionOptions.includes(lootExtensionHours)">Review extension</ion-button>
+      <small>Maximum seven days after the event ended.</small>
+    </section>
 
     <section class="loot-guidance">
       <strong>Resource loot rules: {{ event.resourceLootPolicy === 'ANY' ? 'Any form' : event.resourceLootPolicy === 'REFINED_ONLY' ? 'Refined materials only' : event.resourceLootPolicy === 'RAW_ONLY' ? 'Raw resources only' : event.resourceLootPolicy === 'NONE' ? 'No resources' : 'Custom rules' }}</strong>

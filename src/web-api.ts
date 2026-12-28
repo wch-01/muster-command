@@ -2,14 +2,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { createEvent, endEvent, eventInclude } from "./events/event-service.js";
-import { addLootItems, drawRaffleByEventId, lootInclude, updateLootItem } from "./loot/loot-service.js";
+import { addLootItems, drawRaffleByEventId, extendLootWindow, LOOT_EXTENSION_HOURS, lootInclude, updateLootItem } from "./loot/loot-service.js";
 import { type SlotPresetName, slotPresets, type SlotSeed } from "./slot-presets.js";
-import type { AuthenticatedUser } from "./auth.js";
+import { isAdminUser, type AuthenticatedUser } from "./auth.js";
 import { notifyEventsChanged } from "./event-stream.js";
 import { calendarOptions, type CalendarInput } from "./calendar-input.js";
 import { loadSettings } from "./settings-store.js";
-import { canPublishCalendar, publishEventAndCalendar, botGuildTextChannels, publishEventPanel, publishLootPanel } from "./bot-runtime.js";
-import { parseEventStart } from "./event-input.js";
+import { canAdministerGuild, canPublishCalendar, publishEventAndCalendar, botGuildTextChannels, publishEventPanel, publishLootPanel, refreshLootDeadline } from "./bot-runtime.js";
+import { archiveBlockedReason, archiveEnabled, canArchiveEvent, archiveCutoff, archiveExpiry, archiveExpired } from "./events/event-archive.js";
+import { parseEventStart, parseLootDurationUpdate } from "./event-input.js";
 import { lootEligibility } from "./loot/loot-eligibility.js";
 import { normalizeLootItem } from "./loot/loot-rules.js";
 import {
@@ -221,7 +222,7 @@ const eventDetails = async (
     })),
   );
 
-  const isOwner = Boolean(context.userId && event.createdById === context.userId);
+  const isOwner = Boolean(!event.archived && context.userId && event.createdById === context.userId);
   const participantIds = new Set(members.map((member) => member.id));
   const myAssignmentGroups = context.userId
     ? [...new Set(members.filter((member) => member.id === context.userId).map((member) => member.group))]
@@ -251,8 +252,8 @@ const eventDetails = async (
       hasMyBid: context.userId
         ? item.bids.some((bid) => bid.discordUserId === context.userId)
         : false,
-      canDelete: Boolean(context.userId && (isOwner || item.addedById === context.userId)),
-      canEdit: Boolean(context.userId && (isOwner || item.addedById === context.userId)),
+      canDelete: Boolean(!event.archived && context.userId && (isOwner || item.addedById === context.userId)),
+      canEdit: Boolean(!event.archived && context.userId && (isOwner || item.addedById === context.userId)),
       bids: isOwner ? item.bids : [],
     })),
   }));
@@ -508,8 +509,16 @@ export const handleApiRequest = async (
 
       const status = url.searchParams.get("status");
       const scope = status === "CLOSED" ? url.searchParams.get("scope") : null;
+      const archivedScope = scope === "archived";
+      const administrator = status === "CLOSED" && !!user && await canAdministerGuild(activeGuildId, user.id);
+      const systemAdmin = status === "CLOSED" && !!user && isAdminUser(await loadSettings(), user);
+      if (archivedScope && !systemAdmin) {
+        json(response, 403, { error: "Only System Admin may access deleted events." });
+        return true;
+      }
+      const enabled = status === "CLOSED" && archiveEnabled((await loadSettings()).eventArchiveEnabledByGuild, activeGuildId);
       const personal = scope === "mine" || scope === "organized";
-      const history = personal || scope === "all";
+      const history = personal || scope === "all" || archivedScope;
       if (personal && !user) {
         json(response, 200, []);
         return true;
@@ -520,6 +529,8 @@ export const handleApiRequest = async (
       const events = await prisma.event.findMany({
         where: {
           guildId: activeGuildId,
+          archived: archivedScope,
+          AND: archivedScope ? [{ OR: [{ archivedAt: null }, { archivedAt: { gt: archiveCutoff() } }] }] : undefined,
           status: status === "OPEN" || status === "CLOSED" ? status : undefined,
           createdById: scope === "organized" ? user?.id : undefined,
           OR:
@@ -537,7 +548,11 @@ export const handleApiRequest = async (
         take: history ? undefined : 50,
       });
 
-      json(response, 200, events);
+      json(response, 200, events.map(event => {
+        const allowed = !!user && canArchiveEvent(enabled, event.createdById, user.id, administrator);
+        const blocked = archiveBlockedReason(event);
+        return { ...event, archiveExpiresAt: event.archived ? archiveExpiry(event.archivedAt) : null, canArchive: allowed && !blocked, archiveBlockedReason: allowed ? blocked : null };
+      }));
       return true;
     }
 
@@ -697,6 +712,60 @@ export const handleApiRequest = async (
       return true;
     }
 
+    const archiveMatch = url.pathname.match(/^\/api\/events\/([^/]+)\/(archive|restore)$/);
+    if (request.method === "POST" && archiveMatch) {
+      if (!user || !activeGuildId || !activeGuildProfileName) {
+        json(response, 403, { error: "Select a server and log in before deleting or restoring events." });
+        return true;
+      }
+      const body = await readJsonBody<{ confirm?: boolean }>(request).catch(() => null);
+      if (body?.confirm !== true) {
+        json(response, 400, { error: "Explicit confirmation is required." });
+        return true;
+      }
+      const event = await prisma.event.findFirst({
+        where: { id: archiveMatch[1], guildId: activeGuildId }, include: { raffles: true },
+      });
+      if (!event) { json(response, 404, { error: "Event not found." }); return true; }
+      const administrator = await canAdministerGuild(activeGuildId, user.id);
+      const restore = archiveMatch[2] === "restore";
+      if (restore) {
+        if (!isAdminUser(await loadSettings(), user)) { json(response, 403, { error: "Only System Admin may restore deleted events." }); return true; }
+        const updated = await prisma.event.updateMany({
+          where: { id: event.id, guildId: activeGuildId, archived: true, OR: [{ archivedAt: null }, { archivedAt: { gt: archiveCutoff() } }] },
+          data: { archived: false, restoredAt: new Date(), restoredById: user.id },
+        });
+        if (!updated.count) { json(response, 409, { error: "This event is no longer recoverable (restored or expired)." }); return true; }
+      } else {
+        const enabled = archiveEnabled((await loadSettings()).eventArchiveEnabledByGuild, activeGuildId);
+        if (!canArchiveEvent(enabled, event.createdById, user.id, administrator)) {
+          json(response, 403, { error: "Event deletion is disabled or requires the event owner or server administrator." }); return true;
+        }
+        const reason = archiveBlockedReason(event);
+        if (reason) { json(response, 409, { error: reason }); return true; }
+        const updated = await prisma.event.updateMany({
+          where: { id: event.id, guildId: activeGuildId, archived: false, status: "CLOSED",
+            publishScheduledEvent: false, scheduledEventId: null, scheduledEventError: null,
+            raffles: { none: { status: "OPEN" } } },
+          data: { archived: true, archivedAt: new Date(), archivedById: user.id },
+        });
+        if (!updated.count) { json(response, 409, { error: "Event changed; refresh and try again." }); return true; }
+      }
+      jsonAndNotifyEventsChanged(response, 200, { ok: true });
+      return true;
+    }
+
+    // Deleted events are read-only and can only be viewed by System Admin within the selected server.
+    const eventPath = url.pathname.match(/^\/api\/events\/([^/]+)(?:\/|$)/);
+    if (eventPath) {
+      const current = await prisma.event.findFirst({ where: { id: eventPath[1] }, select: { guildId: true, archived: true, archivedAt: true } });
+      if (!current || current.guildId !== activeGuildId || (current.archived &&
+          (request.method !== "GET" || archiveExpired(current.archivedAt) || !user || !isAdminUser(await loadSettings(), user)))) {
+        json(response, 404, { error: "Event not found or unavailable." });
+        return true;
+      }
+    }
+
     const eventMatch = url.pathname.match(/^\/api\/events\/([^/]+)$/);
     if (request.method === "PATCH" && eventMatch) {
       const current = await prisma.event.findUnique({ where: { id: eventMatch[1] } });
@@ -706,15 +775,16 @@ export const handleApiRequest = async (
         return true;
       }
       const body = await readJsonBody<CalendarInput & {
-        name?: string; description?: string | null; startsAt?: string | null;
+        name?: string; description?: string | null; startsAt?: string | null; lootDurationHours?: unknown;
       }>(request).catch(() => null);
       if (!body || typeof body.name !== "string" || !body.name.trim() ||
           (body.description != null && typeof body.description !== "string")) {
         json(response, 400, { error: "Provide an event name and valid description." });
         return true;
       }
-      let startsAt, calendar;
+      let lootDurationHours, startsAt, calendar;
       try {
+        lootDurationHours = parseLootDurationUpdate(body.lootDurationHours);
         startsAt = body.startsAt === undefined ? current.startsAt ?? undefined : parseEventStart(body.startsAt);
         const enabled = (await loadSettings()).scheduledEventsByGuild?.[current.guildId] === true;
         if (!enabled && current.scheduledEventId) throw new Error("Enable Discord Events before editing this linked event.");
@@ -731,7 +801,8 @@ export const handleApiRequest = async (
       const changed = await prisma.event.updateMany({
         where: { id: current.id, status: "OPEN", updatedAt: current.updatedAt },
         data: { name: body.name.trim(), description: body.description === undefined ? current.description :
-          body.description?.trim() || null, startsAt: startsAt ?? null, ...calendar, scheduledEventError: null },
+          body.description?.trim() || null, startsAt: startsAt ?? null, ...calendar, scheduledEventError: null,
+          ...(lootDurationHours === undefined ? {} : { lootDurationHours }) },
       });
       if (!changed.count) {
         json(response, 409, { error: "Event changed. Refresh and retry." });
@@ -770,7 +841,15 @@ export const handleApiRequest = async (
         return true;
       }
 
-      await endEvent(event.id);
+      if (event.guildId !== activeGuildId) {
+        json(response, 403, { error: "Select the event's server first." });
+        return true;
+      }
+      const ended = await endEvent(event.id);
+      if (!ended) {
+        json(response, 409, { error: "This event has already ended." });
+        return true;
+      }
       await publishEventAndCalendar(event.id);
       await publishLootPanel(event.id);
       jsonAndNotifyEventsChanged(
@@ -825,6 +904,7 @@ export const handleApiRequest = async (
       await prisma.crewAssignment.deleteMany({
         where: {
           eventId: leaveGroupMatch[1],
+          event: { archived: false },
           discordUserId: user.id,
           assignmentGroup: leaveGroupMatch[2],
         },
@@ -864,6 +944,7 @@ export const handleApiRequest = async (
       await prisma.crewAssignment.deleteMany({
         where: {
           eventId: group.eventId,
+          event: { archived: false },
           discordUserId: user.id,
           crewSlot: { groupId: group.id },
         },
@@ -885,6 +966,7 @@ export const handleApiRequest = async (
       await prisma.crewAssignment.deleteMany({
         where: {
           eventId: leaveEventMatch[1],
+          event: { archived: false },
           discordUserId: user.id,
         },
       });
@@ -896,6 +978,48 @@ export const handleApiRequest = async (
         200,
         await eventDetails(leaveEventMatch[1], eventContext),
       );
+      return true;
+    }
+
+    const extendLootMatch = url.pathname.match(/^\/api\/events\/([^/]+)\/loot\/extend$/);
+    if (request.method === "POST" && extendLootMatch) {
+      const body = await readJsonBody<{ expectedEndsAt?: unknown; hours?: unknown }>(request).catch(() => null);
+      if (!user || !activeGuildId || !activeGuildProfileName) {
+        json(response, 403, { error: "Select a Discord server and log in first." });
+        return true;
+      }
+      const event = await prisma.event.findUnique({ where: { id: extendLootMatch[1] } });
+      if (!event || event.guildId !== activeGuildId || event.createdById !== user.id) {
+        json(response, 403, { error: "Only the event owner may extend loot in the selected server." });
+        return true;
+      }
+      if (!body || typeof body.expectedEndsAt !== "string" ||
+          typeof body.hours !== "number" || !LOOT_EXTENSION_HOURS.some((h) => h === body.hours) ||
+          !Number.isFinite(Date.parse(body.expectedEndsAt))) {
+        json(response, 400, { error: "Choose a valid extension and current loot deadline." });
+        return true;
+      }
+      let raffle;
+      try {
+        raffle = await extendLootWindow(event.id, user.id, activeGuildId, new Date(body.expectedEndsAt), body.hours);
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Loot bidding cannot")) {
+          json(response, 400, { error: error.message });
+          return true;
+        }
+        throw error;
+      }
+      if (!raffle) {
+        json(response, 409, { error: "The loot deadline has changed or the window is no longer available. Refresh and retry." });
+        return true;
+      }
+      // The new deadline is committed. A Discord transport failure must not
+      // invite the owner to repeat the extension, and must not create duplicates.
+      const published = await refreshLootDeadline(raffle.id).catch(() => false);
+      jsonAndNotifyEventsChanged(response, 200, {
+        ...await eventDetails(event.id, eventContext),
+        lootExtensionWarning: published ? undefined : "Deadline extended. The existing Discord panel could not be refreshed.",
+      });
       return true;
     }
 

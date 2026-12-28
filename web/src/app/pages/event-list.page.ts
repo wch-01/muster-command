@@ -9,8 +9,9 @@ import { SiteFooterComponent } from "../components/site-footer.component";
 import { type EventSummary } from "../services/api.service";
 import { browserTimeZoneLabel } from "../utils/event-time";
 import { DateTime24Pipe } from "../utils/date-time-24.pipe";
+import { lootCountdown } from "../utils/loot-countdown";
 
-type PastScope = "mine" | "organized" | "all";
+type PastScope = "mine" | "organized" | "all" | "archived";
 
 @Component({
   selector: "app-event-list-page",
@@ -27,9 +28,13 @@ export class EventListPage implements OnInit, OnDestroy {
     { scope: "mine", label: "My Events", empty: "No past events you organized or participated in on this server." },
     { scope: "organized", label: "Organized by Me", empty: "You haven’t organized any past events on this server." },
     { scope: "all", label: "All Server Events", empty: "No past events for this server." },
+    { scope: "archived", label: "Deleted Events", empty: "No deleted events for this server." },
   ] as const;
   filter: (typeof this.filters)[number] = this.filters[0];
   loading = false;
+  canViewArchive = false;
+  archiveBusy = false;
+  get visibleFilters() { return this.filters.filter(item => item.scope !== "archived" || this.canViewArchive); }
   private request?: AbortController;
   events: EventSummary[] = [];
   expandedEventIds = new Set<string>();
@@ -40,6 +45,8 @@ export class EventListPage implements OnInit, OnDestroy {
   private stream?: EventSource;
   private copiedTimeoutId?: number;
   private restoreListPosition = true;
+  private countdownTimer?: ReturnType<typeof setInterval>;
+  private countdownNow = Date.now();
 
   constructor(
     private readonly route: ActivatedRoute,
@@ -60,7 +67,33 @@ export class EventListPage implements OnInit, OnDestroy {
     });
   }
 
+  ionViewDidEnter() {
+    this.stopCountdown();
+    this.countdownNow = Date.now();
+    if (this.mode !== "past") return;
+    this.countdownTimer = setInterval(() => {
+      this.countdownNow = Date.now();
+      if (this.events.some(event => event.raffles[0]?.status === "OPEN" && event.raffles[0].endsAt)) {
+        this.refreshView();
+      }
+    }, 1000);
+  }
+
+  ionViewWillLeave() {
+    this.stopCountdown();
+  }
+
+  private stopCountdown() {
+    if (this.countdownTimer !== undefined) clearInterval(this.countdownTimer);
+    this.countdownTimer = undefined;
+  }
+
+  lootCountdownLabel(event: EventSummary) {
+    return lootCountdown(event.raffles[0], this.countdownNow);
+  }
+
   ngOnDestroy() {
+    this.stopCountdown();
     this.request?.abort();
     this.routeSubscription?.unsubscribe();
     this.stream?.close();
@@ -90,6 +123,12 @@ export class EventListPage implements OnInit, OnDestroy {
       const body = (await response.json().catch(() => undefined)) as EventSummary[] | { error?: string } | undefined;
 
       if (signal.aborted) return;
+      this.canViewArchive = response.headers.get("x-mc-can-view-archive") === "true";
+      if (this.filter.scope === "archived" && !this.canViewArchive) {
+        this.filter = this.filters[0];
+        void this.loadEvents();
+        return;
+      }
       if (!response.ok || !Array.isArray(body)) {
         this.events = [];
         this.error =
@@ -118,6 +157,27 @@ export class EventListPage implements OnInit, OnDestroy {
         void this.restoreScrollPosition(signal);
       }
     }
+  }
+
+  async archiveEvent(event: EventSummary, restore = false) {
+    if (this.archiveBusy || (restore ? !this.canViewArchive : !event.canArchive)) return;
+    const confirmed = window.confirm(restore
+      ? "Restore this event to the normal Past Events lists?"
+      : "Delete this event? It will be removed from all normal event lists. Only System Admin can recover it for 30 days; after that its records are permanently deleted.");
+    if (!confirmed) return;
+    this.archiveBusy = true;
+    this.error = "";
+    this.refreshView();
+    try {
+      const response = await fetch("/api/events/" + encodeURIComponent(event.id) + (restore ? "/restore" : "/archive"), {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      const body = await response.json().catch(() => undefined);
+      if (!response.ok) throw new Error(body?.error || "Could not update the deleted event.");
+      await this.loadEvents();
+    } catch (error) { this.error = error instanceof Error ? error.message : "Could not update the deleted event."; }
+    finally { this.archiveBusy = false; this.refreshView(); }
   }
 
   toggleEvent(eventId: string) {
@@ -214,9 +274,6 @@ export class EventListPage implements OnInit, OnDestroy {
     this.stream?.close();
     this.stream = undefined;
 
-    if (this.mode !== "active") {
-      return;
-    }
 
     this.stream = new EventSource("/api/events/stream");
     this.stream.addEventListener("events-changed", () => {

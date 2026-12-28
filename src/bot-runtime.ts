@@ -11,7 +11,7 @@ import { prisma } from "./db.js";
 import { handleButton } from "./interactions/buttons.js";
 import { handleCommand } from "./interactions/commands.js";
 import { startLootScheduler } from "./loot/scheduler.js";
-import { getRaffleByEventId, publishRaffleUpdate } from "./loot/loot-service.js";
+import { getRaffleByEventId, publishRaffleUpdate, publishLootDeadline } from "./loot/loot-service.js";
 import { eventInclude } from "./events/event-service.js";
 import { eventComponents, eventEmbed } from "./events/event-views.js";
 import type { AuthenticatedUser } from "./auth.js";
@@ -169,6 +169,14 @@ export const botGuildTextChannels = async (guildId: string) => {
   return availableChannels.sort((a, b) => a.name.localeCompare(b.name));
 };
 
+// Verify current server administrator status; fail closed if Discord cannot confirm.
+export const canAdministerGuild = async (guildId: string, userId: string) => {
+  if (!client?.isReady()) return false;
+  const guild = client.guilds.cache.get(guildId);
+  const member = await guild?.members.fetch({ user: userId, force: true }).catch(() => undefined);
+  return !!member && (guild?.ownerId === userId || member.permissions.has(PermissionFlagsBits.Administrator));
+};
+
 export const canPublishCalendar = async (guildId: string, userId: string, link: boolean) => {
   const guild = client?.guilds.cache.get(guildId);
   const member = await guild?.members.fetch({ user: userId, force: true }).catch(() => undefined);
@@ -270,6 +278,13 @@ export const publishEventPanel = async (eventId: string) => {
   const message = await channel.send({ embeds: [eventEmbed(event)], components: eventComponents(event) });
   await prisma.event.update({ where: { id: event.id }, data: { messageId: message.id } });
   return true;
+};
+
+export const refreshLootDeadline = async (raffleId: string) => {
+  const settings = await loadSettings();
+  if (!settings.discordEventPublishingEnabled) return false;
+  if (!client?.isReady()) return false;
+  return publishLootDeadline(client, raffleId);
 };
 
 export const publishLootPanel = async (eventId: string) => {

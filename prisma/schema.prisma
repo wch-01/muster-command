@@ -34,6 +34,11 @@ model Event {
   scheduledEventLocation String?
   durationMinutes Int @default(120)
   scheduledEventError String?
+  archived        Boolean          @default(false)
+  archivedAt      DateTime?
+  archivedById    String?
+  restoredAt      DateTime?
+  restoredById    String?
   endedAt         DateTime?
   lootDurationHours Int           @default(24)
   resourceLootPolicy String       @default("ANY")
@@ -183,8 +188,19 @@ model LootRaffle {
   updatedAt   DateTime     @updatedAt
   event       Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
   items       LootItem[]
+  reminders   LootRaffleReminder[]
 
   @@index([status, endsAt])
+}
+
+// Durable at-most-once reminder claims, including previously used deadlines.
+model LootRaffleReminder {
+  raffleId String
+  deadline DateTime
+  claimedAt DateTime @default(now())
+  raffle LootRaffle @relation(fields: [raffleId], references: [id], onDelete: Cascade)
+
+  @@id([raffleId, deadline])
 }
 
 model LootItem {

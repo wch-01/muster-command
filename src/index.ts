@@ -4,7 +4,11 @@ import { loadSettings } from "./settings-store.js";
 import { startSetupServer } from "./setup-server.js";
 import { ensureActivityGroupBackfill } from "./events/group-backfill.js";
 
+import { startEventRetentionScheduler } from "./events/event-retention.js";
+
+let stopRetention: (() => void) | undefined;
 const shutdown = async () => {
+  stopRetention?.();
   await shutdownBotRuntime();
   process.exit(0);
 };
@@ -20,6 +24,7 @@ process.on("SIGTERM", () => {
 const settings = await loadSettings();
 await ensureActivityGroupBackfill();
 await startSetupServer();
+stopRetention = startEventRetentionScheduler();
 
 if (isDiscordConfigured(settings)) {
   await startBot(settings);

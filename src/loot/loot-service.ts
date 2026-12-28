@@ -95,16 +95,55 @@ export const updateLootItem = async (itemId: string, userId: string, input: Loot
   return prisma.lootItem.update({ where: { id: item.id }, data: normalizeLootItem(input) });
 };
 
-export const drawRaffle = async (lootId: string) => {
-  return prisma.$transaction(async (tx) => {
-    const raffle = await tx.lootRaffle.findUnique({
-      where: { id: lootId },
-      include: lootInclude,
-    });
+export const LOOT_EXTENSION_HOURS = [1, 6, 12, 24] as const;
+export const MAX_LOOT_WINDOW_HOURS = 168;
 
-    if (!raffle || raffle.status === "DRAWN") {
-      return raffle;
+export const extendLootWindow = async (
+  eventId: string, ownerId: string, guildId: string, expectedEndsAt: Date, hours: number,
+) => {
+  if (!LOOT_EXTENSION_HOURS.some((option) => option === hours) || !Number.isFinite(expectedEndsAt.getTime())) {
+    throw new Error("Choose a valid loot extension.");
+  }
+  return prisma.$transaction(async (tx) => {
+    const raffle = await tx.lootRaffle.findFirst({
+      where: { eventId }, orderBy: { createdAt: "asc" }, include: lootInclude,
+    });
+    if (!raffle || raffle.event.createdById !== ownerId || raffle.event.guildId !== guildId ||
+        raffle.event.status !== "CLOSED" || !raffle.event.endedAt || raffle.status !== "OPEN" ||
+        !raffle.automaticDrawEnabled || !raffle.endsAt ||
+        raffle.endsAt.getTime() !== expectedEndsAt.getTime()) return null;
+
+    const endsAt = new Date(expectedEndsAt.getTime() + hours * 3600000);
+    if (endsAt.getTime() > raffle.event.endedAt.getTime() + MAX_LOOT_WINDOW_HOURS * 3600000) {
+      throw new Error("Loot bidding cannot be extended beyond seven days after the event ended.");
     }
+    const now = new Date();
+    const changed = await tx.lootRaffle.updateMany({
+      where: { id: raffle.id, status: "OPEN", automaticDrawEnabled: true,
+        endsAt: { equals: expectedEndsAt, gt: now },
+        event: { status: "CLOSED", createdById: ownerId, guildId, endedAt: raffle.event.endedAt } },
+      data: { endsAt },
+    });
+    if (!changed.count) return null;
+    return tx.lootRaffle.findUnique({ where: { id: raffle.id }, include: lootInclude });
+  });
+};
+
+export const drawRaffle = async (lootId: string, scheduledEndsAt?: Date) => {
+  return prisma.$transaction(async (tx) => {
+    // Atomically claim the OPEN pool before creating awards. A stale scheduler
+    // entry cannot draw once the owner has extended the deadline.
+    const claimed = await tx.lootRaffle.updateMany({
+      where: { id: lootId, status: "OPEN", ...(scheduledEndsAt ? {
+        automaticDrawEnabled: true, endsAt: { equals: scheduledEndsAt, lte: new Date() },
+      } : {}) },
+      data: { status: "DRAWN", automaticDrawEnabled: false, endsAt: null },
+    });
+    if (!claimed.count) return null;
+    const raffle = await tx.lootRaffle.findUnique({
+      where: { id: lootId }, include: lootInclude,
+    });
+    if (!raffle) return null;
 
     for (const item of raffle.items) {
       if (!item.bids.length) {
@@ -127,10 +166,8 @@ export const drawRaffle = async (lootId: string) => {
       });
     }
 
-    return tx.lootRaffle.update({
-      where: { id: lootId },
-      data: { status: "DRAWN", automaticDrawEnabled: false, endsAt: null },
-      include: lootInclude,
+    return tx.lootRaffle.findUnique({
+      where: { id: lootId }, include: lootInclude,
     });
   });
 };
@@ -140,7 +177,37 @@ export const drawRaffleByEventId = async (eventId: string) => {
   return raffle ? drawRaffle(raffle.id) : null;
 };
 
-export const publishRaffleUpdate = async (client: Client, raffle: RaffleWithItems) => {
+const panelUpdates = new Map<string, Promise<unknown>>();
+const serializePanelUpdate = <T>(id: string, update: () => Promise<T>): Promise<T> => {
+  const prior = panelUpdates.get(id) ?? Promise.resolve();
+  const next = prior.catch(() => undefined).then(update);
+  panelUpdates.set(id, next);
+  void next.finally(() => {
+    if (panelUpdates.get(id) === next) panelUpdates.delete(id);
+  }).catch(() => undefined);
+  return next;
+};
+
+export const publishLootDeadline = (client: Client, raffleId: string) =>
+  serializePanelUpdate(raffleId, async () => {
+    const raffle = await getRaffle(raffleId);
+    if (!raffle || raffle.status !== "OPEN") return false;
+    if (!raffle.channelId || !raffle.messageId) return false;
+    const channel = await client.channels.fetch(raffle.channelId);
+    if (!channel?.isTextBased() || !("send" in channel)) return false;
+    const message = await channel.messages.fetch(raffle.messageId).catch(() => null);
+    if (!message) return false;
+    await message.edit({ embeds: [lootEmbed(raffle)], components: lootComponents(raffle) });
+    return true;
+  });
+
+export const publishRaffleUpdate = (client: Client, raffle: RaffleWithItems) =>
+  serializePanelUpdate(raffle.id, async () => {
+  const latest = await getRaffle(raffle.id);
+  if (!latest) return;
+  // Do not publish a draw report for a stale open-pool refresh.
+  const wasDrawn = raffle.status === "DRAWN";
+  raffle = latest;
   if (!raffle.channelId) {
     return;
   }
@@ -170,10 +237,10 @@ export const publishRaffleUpdate = async (client: Client, raffle: RaffleWithItem
     });
   }
 
-  if (raffle.status === "DRAWN") {
+  if (wasDrawn && raffle.status === "DRAWN") {
     await postLootReport(channel, raffle);
   }
-};
+});
 
 export const publishRaffleReplacement = async (
   client: Client,

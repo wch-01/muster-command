@@ -1,3 +1,5 @@
+# Latest release: [Muster Command v1.1.1](hotfix-1.1.1-release-notes.md)
+
 # Muster Command v1.1.0
 
 Draft for review · Changes since v1.0.0

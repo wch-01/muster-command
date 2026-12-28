@@ -6,6 +6,7 @@ import {
   type MessageCreateOptions,
 } from "discord.js";
 import { prisma } from "../db.js";
+import { notifyEventsChanged } from "../event-stream.js";
 import { createEvent, endEvent, eventInclude } from "../events/event-service.js";
 import { eventComponents, eventEmbed, eventReportEmbed } from "../events/event-views.js";
 import {
@@ -122,6 +123,7 @@ const handleEventCommand = async (interaction: ChatInputCommandInteraction) => {
     const events = await prisma.event.findMany({
       where: {
         guildId: interaction.guildId,
+        archived: false,
         status: "OPEN",
       },
       orderBy: { createdAt: "desc" },
@@ -155,11 +157,16 @@ const handleEventCommand = async (interaction: ChatInputCommandInteraction) => {
 
     const eventId = interaction.options.getString("event_id", true);
     const existingEvent = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!existingEvent || existingEvent.guildId !== interaction.guildId) {
+    if (!existingEvent || existingEvent.archived || existingEvent.guildId !== interaction.guildId) {
       await interaction.editReply("I could not find an event with that ID.");
       return;
     }
     const event = await endEvent(eventId);
+    if (!event) {
+      await interaction.editReply("This event has already ended.");
+      return;
+    }
+    notifyEventsChanged();
     if (event.scheduledEventId) {
       const { syncScheduledEvent } = await import("../events/discord-calendar.js");
       await syncScheduledEvent(interaction.client, eventId);
@@ -190,7 +197,7 @@ const handleLootCommand = async (interaction: ChatInputCommandInteraction) => {
 
     const eventId = interaction.options.getString("event_id", true);
     const event = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!event) {
+    if (!event || event.archived || event.guildId !== interaction.guildId) {
       await interaction.editReply("I could not find an event with that ID.");
       return;
     }
@@ -205,6 +212,7 @@ const handleLootCommand = async (interaction: ChatInputCommandInteraction) => {
       return;
     }
 
+    notifyEventsChanged();
     await interaction.editReply({
       embeds: [lootEmbed(raffle)],
       components: lootComponents(raffle),
@@ -233,6 +241,7 @@ const handleLootCommand = async (interaction: ChatInputCommandInteraction) => {
     const participant = await prisma.crewAssignment.findFirst({
       where: {
         eventId,
+        event: { guildId: interaction.guildId, archived: false },
         discordUserId: interaction.user.id,
       },
     });
@@ -261,7 +270,7 @@ const handleLootCommand = async (interaction: ChatInputCommandInteraction) => {
 
     const eventId = interaction.options.getString("event_id", true);
     const raffle = await getRaffleByEventId(eventId);
-    if (!raffle) {
+    if (!raffle || raffle.event.archived || raffle.event.guildId !== interaction.guildId) {
       await interaction.editReply("I could not find a loot pool for that event ID.");
       return;
     }

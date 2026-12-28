@@ -5,6 +5,7 @@ import { envConfig, isDiscordConfigured, type DiscordSettings } from "./config.j
 import { registerGlobalCommands, registerGuildCommands } from "./discord/register-commands.js";
 import {
   botGuildMemberProfile,
+  canAdministerGuild,
   botGuildPermissionOptions,
   botGuilds,
   botStatus,
@@ -246,6 +247,9 @@ const readJsonBody = async <T>(request: import("node:http").IncomingMessage) => 
 
 type AdminSettingsInput = {
   scheduledEventsEnabled?: boolean;
+  lootReminderEnabled?: boolean;
+  lootReminderLeadHours?: 1 | 2 | 6;
+  eventArchiveEnabled?: boolean;
   discordEventPublishingEnabled?: boolean;
   eventOutputMode?: "channel" | "thread";
   eventOutputChannelId?: string;
@@ -446,6 +450,10 @@ export const startSetupServer = async () => {
           sendJson(response, 200, {
             settings: {
               scheduledEventsEnabled: settings.scheduledEventsByGuild?.[activeGuildId ?? ""] ?? false,
+              lootReminderEnabled: settings.lootRemindersByGuild?.[activeGuildId ?? ""]?.enabled ?? false,
+              lootReminderLeadHours: settings.lootRemindersByGuild?.[activeGuildId ?? ""]?.leadHours ?? 2,
+              eventArchiveEnabled: settings.eventArchiveEnabledByGuild?.[activeGuildId ?? ""] === true,
+              canConfigureEventArchive: !!activeGuildId && await canAdministerGuild(activeGuildId, user.id),
               discordEventPublishingEnabled: settings.discordEventPublishingEnabled ?? false,
               eventOutputMode: settings.eventOutputMode ?? "channel",
               eventOutputChannelId: settings.eventOutputChannelId ?? "",
@@ -467,8 +475,26 @@ export const startSetupServer = async () => {
 
         if (request.method === "PUT" && url.pathname === "/api/admin") {
           const body = await readJsonBody<AdminSettingsInput>(request);
+          const archiveChanged = typeof body.eventArchiveEnabled === "boolean" && body.eventArchiveEnabled !== (settings.eventArchiveEnabledByGuild?.[activeGuildId ?? ""] === true);
+          if (archiveChanged && (!activeGuildId || !await canAdministerGuild(activeGuildId, user.id))) {
+            sendJson(response, 403, { error: "Only a server administrator may change the event deletion setting." });
+            return;
+          }
           const outputMode = body.eventOutputMode === "thread" ? "thread" : "channel";
           const cleanupDays = Number(body.threadAutoDeleteDays ?? 7);
+          const reminderLead = body.lootReminderLeadHours;
+          if ((body.lootReminderEnabled !== undefined && typeof body.lootReminderEnabled !== "boolean") ||
+              (reminderLead !== undefined && reminderLead !== 1 && reminderLead !== 2 && reminderLead !== 6)) {
+            sendJson(response, 400, { error: "Invalid loot reminder settings." });
+            return;
+          }
+          const currentReminder = settings.lootRemindersByGuild?.[activeGuildId ?? ""];
+          const reminderChanged = (body.lootReminderEnabled !== undefined && body.lootReminderEnabled !== (currentReminder?.enabled ?? false)) ||
+            (reminderLead !== undefined && reminderLead !== (currentReminder?.leadHours ?? 2));
+          if (reminderChanged && (!activeGuildId || !await canAdministerGuild(activeGuildId, user.id))) {
+            sendJson(response, 403, { error: "Only a server administrator may change loot reminder settings." });
+            return;
+          }
           const commandAccessByGuild = activeGuildId
             ? updateCommandAccessForGuild(settings.commandAccessByGuild, activeGuildId, {
                 tier1RoleIds: (body.tier1RoleIds ?? []).map(String).map((value: string) => value.trim()).filter(Boolean).join(","),
@@ -479,6 +505,15 @@ export const startSetupServer = async () => {
               })
             : settings.commandAccessByGuild;
           await saveSettings({
+            lootRemindersByGuild: activeGuildId && reminderChanged
+              ? { ...settings.lootRemindersByGuild, [activeGuildId]: {
+                  enabled: body.lootReminderEnabled ?? settings.lootRemindersByGuild?.[activeGuildId]?.enabled ?? false,
+                  leadHours: reminderLead ?? settings.lootRemindersByGuild?.[activeGuildId]?.leadHours ?? 2,
+                } }
+              : settings.lootRemindersByGuild,
+            eventArchiveEnabledByGuild: activeGuildId && archiveChanged
+              ? { ...settings.eventArchiveEnabledByGuild, [activeGuildId]: body.eventArchiveEnabled === true }
+              : settings.eventArchiveEnabledByGuild,
             scheduledEventsByGuild: activeGuildId && typeof body.scheduledEventsEnabled === "boolean"
               ? { ...settings.scheduledEventsByGuild, [activeGuildId]: body.scheduledEventsEnabled }
               : settings.scheduledEventsByGuild,

@@ -28,6 +28,8 @@ export type DiscordSettings = {
   adminDiscordUserIds?: string;
   eventOutputMode?: "channel" | "thread";
   scheduledEventsByGuild?: Record<string, boolean>;
+  lootRemindersByGuild?: Record<string, { enabled: boolean; leadHours: 1 | 2 | 6 }>;
+  eventArchiveEnabledByGuild?: Record<string, boolean>;
   discordEventPublishingEnabled?: boolean;
   eventOutputChannelId?: string;
   lootOutputChannelId?: string;

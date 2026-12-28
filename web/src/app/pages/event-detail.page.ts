@@ -21,6 +21,7 @@ import { SiteFooterComponent } from "../components/site-footer.component";
 import { ApiService, type EventDetails, type EventGroupSummary, type LootItem, type LootItemInput } from "../services/api.service";
 import { browserTimeZoneLabel, formatDateTime24 } from "../utils/event-time";
 import { DateTime24Pipe } from "../utils/date-time-24.pipe";
+import { lootCountdown } from "../utils/loot-countdown";
 
 type AssignmentGroup = "ship" | "ground" | "extra";
 
@@ -57,6 +58,7 @@ export class EventDetailPage implements OnInit, OnDestroy {
   logoLoadFailed = false;
   error = "";
   lootError = "";
+  lootExtensionHours = 1;
   lootDraft: LootItemInput = this.emptyLootDraft();
   editingLootItemId = "";
   lootOpen = false;
@@ -64,6 +66,8 @@ export class EventDetailPage implements OnInit, OnDestroy {
   expandedGroups = new Set<string>();
   expandedShips = new Set<string>();
   private stream?: EventSource;
+  private countdownTimer?: ReturnType<typeof setInterval>;
+  private countdownNow = Date.now();
 
   constructor(
     private readonly api: ApiService,
@@ -81,8 +85,33 @@ export class EventDetailPage implements OnInit, OnDestroy {
     this.stream.addEventListener("events-changed", () => this.loadEvent());
   }
 
+  ionViewDidEnter() {
+    this.stopCountdown();
+    this.countdownNow = Date.now();
+    this.countdownTimer = setInterval(() => {
+      this.countdownNow = Date.now();
+      if (this.lootOpen && this.raffle?.status === "OPEN" && this.raffle.endsAt) {
+        this.changeDetector.detectChanges();
+      }
+    }, 1000);
+  }
+
+  ionViewWillLeave() {
+    this.stopCountdown();
+  }
+
   ngOnDestroy() {
+    this.stopCountdown();
     this.stream?.close();
+  }
+
+  private stopCountdown() {
+    if (this.countdownTimer !== undefined) clearInterval(this.countdownTimer);
+    this.countdownTimer = undefined;
+  }
+
+  get lootCountdownLabel() {
+    return lootCountdown(this.raffle, this.countdownNow);
   }
 
   get raffle() {
@@ -157,6 +186,7 @@ export class EventDetailPage implements OnInit, OnDestroy {
   }
 
   draft?: EventUpdate;
+  private initialLootDurationHours?: number;
   calendarChecked = false;
   calendarEnabled = false;
   editError = "";
@@ -166,10 +196,12 @@ export class EventDetailPage implements OnInit, OnDestroy {
     this.editError = "";
     this.calendarChecked = false;
     this.calendarEnabled = false;
+    this.initialLootDurationHours = event.lootDurationHours;
     this.draft = {
       name: event.name,
       description: event.description ?? "",
       startsAt: isoToLocalDateTime(event.startsAt),
+      lootDurationHours: event.lootDurationHours,
       publishScheduledEvent: event.publishScheduledEvent ?? false,
       scheduledEventId: event.scheduledEventId,
       scheduledEventLocation: event.scheduledEventLocation,
@@ -196,6 +228,8 @@ export class EventDetailPage implements OnInit, OnDestroy {
       const startsAt = localDateTimeToIso(this.draft.startsAt ?? "") ?? null;
       input = {
         name: this.draft.name.trim(), description: this.draft.description.trim(), startsAt,
+        ...(this.draft.lootDurationHours !== this.initialLootDurationHours
+          ? { lootDurationHours: this.draft.lootDurationHours } : {}),
         ...(this.calendarEnabled ? calendarInput(this.draft, startsAt) : {}),
       };
     } catch (error) {
@@ -434,6 +468,36 @@ export class EventDetailPage implements OnInit, OnDestroy {
       },
       error: (error) => {
         this.lootError = error.error?.error ?? "Loot item could not be deleted.";
+        this.changeDetector.detectChanges();
+      },
+    });
+  }
+
+  get lootExtensionOptions() {
+    const endsAt = this.raffle?.endsAt, endedAt = this.event?.endedAt;
+    if (!this.event?.isOwner || this.event.status !== "CLOSED" || this.raffle?.status !== "OPEN" || !this.raffle.automaticDrawEnabled ||
+        !endsAt || !endedAt || Date.parse(endsAt) <= Date.now()) return [];
+    return [1, 6, 12, 24].filter((hours) => Date.parse(endsAt) + hours * 3600000 <= Date.parse(endedAt) + 168 * 3600000);
+  }
+
+  extendLoot() {
+    const expected = this.raffle?.endsAt;
+    const hours = this.lootExtensionHours;
+    if (!expected || !this.lootExtensionOptions.includes(hours) || this.busyAction) return;
+    const newDeadline = new Date(Date.parse(expected) + hours * 3600000);
+    if (!window.confirm(`Extend bidding by ${hours} hour(s)?\nCurrent deadline: ${formatDateTime24(expected)}\nNew deadline: ${formatDateTime24(newDeadline)} (local time)`)) return;
+    this.busyAction = "extend-loot";
+    this.lootError = "";
+    this.api.extendLoot(this.id, expected, hours).subscribe({
+      next: (event) => {
+        this.event = event;
+        this.lootError = event.lootExtensionWarning ?? "";
+        this.busyAction = "";
+        this.changeDetector.detectChanges();
+      },
+      error: (error) => {
+        this.lootError = error.error?.error ?? "Loot deadline could not be extended.";
+        this.busyAction = "";
         this.changeDetector.detectChanges();
       },
     });

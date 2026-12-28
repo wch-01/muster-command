@@ -6,6 +6,8 @@ import { type DiscordSettings, envConfig, settingsFromEnv } from "./config.js";
 const savedSettingsSchema = z.object({
   eventOutputMode: z.enum(["channel", "thread"]).optional(),
   scheduledEventsByGuild: z.record(z.string(), z.boolean()).optional(),
+  lootRemindersByGuild: z.record(z.string(), z.object({ enabled: z.boolean(), leadHours: z.union([z.literal(1), z.literal(2), z.literal(6)]) })).optional(),
+  eventArchiveEnabledByGuild: z.record(z.string(), z.boolean()).optional(),
   discordEventPublishingEnabled: z.boolean().optional(),
   eventOutputChannelId: z.string().optional(),
   lootOutputChannelId: z.string().optional(),
@@ -59,6 +61,8 @@ export const saveSettings = async (
 ): Promise<DiscordSettings> => {
   const nextSaved = {
     scheduledEventsByGuild: input.scheduledEventsByGuild ?? existing.scheduledEventsByGuild,
+    lootRemindersByGuild: input.lootRemindersByGuild ?? existing.lootRemindersByGuild,
+    eventArchiveEnabledByGuild: input.eventArchiveEnabledByGuild ?? existing.eventArchiveEnabledByGuild,
     discordEventPublishingEnabled: hasSetting(input, "discordEventPublishingEnabled")
       ? Boolean(input.discordEventPublishingEnabled)
       : existing.discordEventPublishingEnabled ?? false,
