@@ -5,7 +5,13 @@
   <main class="page-shell event-list-page">
     <app-event-tabs [active]="mode === 'active' ? 'active-events' : 'past-events'" />
 
-    <div class="error-panel" *ngIf="error">{{ error }}</div>
+    <div *ngIf="mode === 'past'" class="past-filters" role="group" aria-label="Filter past events">
+      <button *ngFor="let item of filters" class="mini-button" type="button"
+        [class.primary]="filter === item" [attr.aria-pressed]="filter === item"
+        (click)="selectScope(item.scope)">{{ item.label }}</button>
+    </div>
+    <p class="muted" role="status" *ngIf="mode === 'past' && loading">Loading past events…</p>
+    <div class="error-panel" role="alert" *ngIf="error">{{ error }}</div>
 
     <article
       class="event-panel accordion-card"
@@ -79,8 +85,8 @@
       </section>
     </article>
 
-    <p class="muted" *ngIf="!events.length">
-      {{ mode === "active" ? "No active events for this server." : "No past events you participated in." }}
+    <p class="muted" role="status" *ngIf="!loading && !error && !events.length">
+      {{ mode === "active" ? "No active events for this server." : filter.empty }}
     </p>
   </main>
   <app-site-footer />

@@ -16,6 +16,7 @@
         <section class="settings-panel">
           <h2>Bot Output</h2>
           <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.discordEventPublishingEnabled" /> Publish website events and updates to Discord</label>
+          <label class="checkbox-row"><input type="checkbox" [(ngModel)]="admin.settings.scheduledEventsEnabled" /> Allow event owners to publish scheduled events to the Discord calendar</label>
           <p class="muted">Disabled by default while the website workflow is being developed.</p>
           <div class="form-grid">
             <label>Event output method

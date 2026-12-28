@@ -1,3 +1,8 @@
+import { CalendarFieldsComponent } from "../components/calendar-fields.component";
+import { LocalDateTimeInputComponent } from "../components/local-date-time-input.component";
+import { calendarInput } from "../utils/event-publishing";
+import { isoToLocalDateTime, localDateTimeToIso } from "../utils/event-time";
+import type { EventUpdate } from "../services/api.service";
 import { CommonModule, Location } from "@angular/common";
 import { ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
@@ -24,6 +29,8 @@ type AssignmentGroup = "ship" | "ground" | "extra";
   standalone: true,
   imports: [
     CommonModule,
+    CalendarFieldsComponent,
+    LocalDateTimeInputComponent,
     DateTime24Pipe,
     FormsModule,
     AppMenuComponent,
@@ -147,6 +154,68 @@ export class EventDetailPage implements OnInit, OnDestroy {
       default:
         return "Loot availability could not be determined.";
     }
+  }
+
+  draft?: EventUpdate;
+  calendarChecked = false;
+  calendarEnabled = false;
+  editError = "";
+  savingEvent = false;
+
+  editEvent(event: EventDetails) {
+    this.editError = "";
+    this.calendarChecked = false;
+    this.calendarEnabled = false;
+    this.draft = {
+      name: event.name,
+      description: event.description ?? "",
+      startsAt: isoToLocalDateTime(event.startsAt),
+      publishScheduledEvent: event.publishScheduledEvent ?? false,
+      scheduledEventId: event.scheduledEventId,
+      scheduledEventLocation: event.scheduledEventLocation,
+      durationMinutes: event.durationMinutes ?? 120,
+    };
+    this.api.listTemplates().subscribe({
+      next: result => {
+        this.calendarChecked = true;
+        this.calendarEnabled = result.scheduledEventsEnabled === true;
+        this.changeDetector.detectChanges();
+      },
+      error: () => {
+        this.editError = "Could not check Discord calendar settings. Cancel and reopen to retry.";
+        this.changeDetector.detectChanges();
+      },
+    });
+  }
+
+  saveEvent() {
+    if (!this.draft || this.savingEvent || !this.event?.isOwner || this.event.status !== "OPEN") return;
+    this.editError = "";
+    let input: EventUpdate;
+    try {
+      const startsAt = localDateTimeToIso(this.draft.startsAt ?? "") ?? null;
+      input = {
+        name: this.draft.name.trim(), description: this.draft.description.trim(), startsAt,
+        ...(this.calendarEnabled ? calendarInput(this.draft, startsAt) : {}),
+      };
+    } catch (error) {
+      this.editError = error instanceof Error ? error.message : "Check the schedule.";
+      return;
+    }
+    this.savingEvent = true;
+    this.api.updateEvent(this.event.id, input).subscribe({
+      next: event => {
+        this.event = event;
+        this.draft = undefined;
+        this.savingEvent = false;
+        this.changeDetector.detectChanges();
+      },
+      error: error => {
+        this.editError = error.error?.error ?? "Could not save event changes.";
+        this.savingEvent = false;
+        this.changeDetector.detectChanges();
+      },
+    });
   }
 
   loadEvent() {

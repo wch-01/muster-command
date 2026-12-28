@@ -6,7 +6,9 @@ import { addLootItems, drawRaffleByEventId, lootInclude, updateLootItem } from "
 import { type SlotPresetName, slotPresets, type SlotSeed } from "./slot-presets.js";
 import type { AuthenticatedUser } from "./auth.js";
 import { notifyEventsChanged } from "./event-stream.js";
-import { botGuildTextChannels, publishEventPanel, publishLootPanel } from "./bot-runtime.js";
+import { calendarOptions, type CalendarInput } from "./calendar-input.js";
+import { loadSettings } from "./settings-store.js";
+import { canPublishCalendar, publishEventAndCalendar, botGuildTextChannels, publishEventPanel, publishLootPanel } from "./bot-runtime.js";
 import { parseEventStart } from "./event-input.js";
 import { lootEligibility } from "./loot/loot-eligibility.js";
 import { normalizeLootItem } from "./loot/loot-rules.js";
@@ -114,14 +116,16 @@ const writeTemplateGroups = async (
     });
     createdGroups.set(group.key, createdGroup.id);
     const roles = group.kind === "FLEET"
-      ? group.ships.flatMap((ship) => ship.roles.map((role) => ({ ...role, category: ship.name })))
-      : group.roles.map((role) => ({ ...role, category: group.name }));
+      ? group.ships.flatMap((ship) => ship.roles.map((role) => ({ ...role, category: ship.name, shipDescription: ship.shipDescription })))
+      : group.roles.map((role) => ({ ...role, category: group.name, shipDescription: undefined }));
     for (const role of roles) {
       await tx.eventTemplateSlot.create({
         data: {
           templateId,
           groupId: createdGroup.id,
           category: role.category,
+            shipDescription: role.shipDescription,
+            buttonLabel: role.buttonLabel,
           assignmentGroup: group.kind === "FLEET" ? "ship" : "ground",
           label: role.label,
           capacity: role.capacity,
@@ -255,6 +259,7 @@ const eventDetails = async (
 
   return {
     ...event,
+    scheduledEventError: isOwner ? event.scheduledEventError : undefined,
     raffles,
     isOwner,
     members,
@@ -362,7 +367,7 @@ export const handleApiRequest = async (
         include: templateInclude,
       });
 
-      json(response, 200, { templates });
+      json(response, 200, { templates, scheduledEventsEnabled: (await loadSettings()).scheduledEventsByGuild?.[activeGuildId] === true });
       return true;
     }
 
@@ -502,12 +507,26 @@ export const handleApiRequest = async (
       }
 
       const status = url.searchParams.get("status");
-      const mine = url.searchParams.get("mine") === "yes";
+      const scope = status === "CLOSED" ? url.searchParams.get("scope") : null;
+      const personal = scope === "mine" || scope === "organized";
+      const history = personal || scope === "all";
+      if (personal && !user) {
+        json(response, 200, []);
+        return true;
+      }
+
+      const participant = user ? { some: { discordUserId: user.id } } : undefined;
+      const legacyMine = !history && url.searchParams.get("mine") === "yes";
       const events = await prisma.event.findMany({
         where: {
           guildId: activeGuildId,
           status: status === "OPEN" || status === "CLOSED" ? status : undefined,
-          assignments: mine && user ? { some: { discordUserId: user.id } } : undefined,
+          createdById: scope === "organized" ? user?.id : undefined,
+          OR:
+            scope === "mine" && user
+              ? [{ createdById: user.id }, { assignments: participant }]
+              : undefined,
+          assignments: legacyMine ? participant : undefined,
         },
         orderBy: { createdAt: "desc" },
         include: {
@@ -515,7 +534,7 @@ export const handleApiRequest = async (
           slots: { include: { assignments: true } },
           raffles: { include: { items: true } },
         },
-        take: 50,
+        take: history ? undefined : 50,
       });
 
       json(response, 200, events);
@@ -529,7 +548,7 @@ export const handleApiRequest = async (
 
     if (request.method === "POST" && url.pathname === "/api/events") {
       const startedAt = Date.now();
-      const body: {
+      const body: CalendarInput & {
         name?: string;
         description?: string;
         logoUrl?: string;
@@ -591,8 +610,10 @@ export const handleApiRequest = async (
       }
 
       let startsAt: Date | undefined;
+      let calendar;
       try {
         startsAt = parseEventStart(body.startsAt);
+        calendar = calendarOptions(body, startsAt, (await loadSettings()).scheduledEventsByGuild?.[guildId] === true);
       } catch (error) {
         json(response, 400, {
           error: error instanceof Error ? error.message : "Invalid event start time.",
@@ -600,6 +621,11 @@ export const handleApiRequest = async (
         return true;
       }
 
+      if (calendar.publishScheduledEvent && (!activeGuildId ||
+          !await canPublishCalendar(guildId, user.id, !!calendar.scheduledEventId))) {
+        json(response, 403, { error: "Could not verify Discord Create Events permission. Linking requires Manage Events." });
+        return true;
+      }
       let groups: ActivityGroupSeed[] | undefined;
       if (body.groups) {
         try {
@@ -611,6 +637,7 @@ export const handleApiRequest = async (
       }
 
       const event = await createEvent({
+        calendar,
         guildId,
         createdById: user.id,
         createdByName: activeGuildProfileName,
@@ -632,7 +659,11 @@ export const handleApiRequest = async (
         throw new Error(`Failed to create event: ${error instanceof Error ? error.message : String(error)}`);
       });
 
-      await publishEventPanel(event.id);
+      await publishEventAndCalendar(event.id);
+      if (calendar.publishScheduledEvent) {
+        jsonAndNotifyEventsChanged(response, 201, await eventDetails(event.id, eventContext));
+        return true;
+      }
 
       console.log(`Created web event ${event.id} in ${Date.now() - startedAt}ms.`);
       jsonAndNotifyEventsChanged(
@@ -667,6 +698,49 @@ export const handleApiRequest = async (
     }
 
     const eventMatch = url.pathname.match(/^\/api\/events\/([^/]+)$/);
+    if (request.method === "PATCH" && eventMatch) {
+      const current = await prisma.event.findUnique({ where: { id: eventMatch[1] } });
+      if (!current || current.guildId !== activeGuildId || !user || !activeGuildProfileName ||
+          current.createdById !== user.id || current.status !== "OPEN") {
+        json(response, 403, { error: "Only the owner can edit an open event in the selected server." });
+        return true;
+      }
+      const body = await readJsonBody<CalendarInput & {
+        name?: string; description?: string | null; startsAt?: string | null;
+      }>(request).catch(() => null);
+      if (!body || typeof body.name !== "string" || !body.name.trim() ||
+          (body.description != null && typeof body.description !== "string")) {
+        json(response, 400, { error: "Provide an event name and valid description." });
+        return true;
+      }
+      let startsAt, calendar;
+      try {
+        startsAt = body.startsAt === undefined ? current.startsAt ?? undefined : parseEventStart(body.startsAt);
+        const enabled = (await loadSettings()).scheduledEventsByGuild?.[current.guildId] === true;
+        if (!enabled && current.scheduledEventId) throw new Error("Enable Discord Events before editing this linked event.");
+        calendar = calendarOptions(body, startsAt, enabled, current);
+      } catch (error) {
+        json(response, 400, { error: error instanceof Error ? error.message : "Invalid calendar settings." });
+        return true;
+      }
+      if (calendar.publishScheduledEvent && !await canPublishCalendar(current.guildId, user.id,
+          !!calendar.scheduledEventId && !current.scheduledEventId)) {
+        json(response, 403, { error: "Discord Create Events required. Linking requires Manage Events." });
+        return true;
+      }
+      const changed = await prisma.event.updateMany({
+        where: { id: current.id, status: "OPEN", updatedAt: current.updatedAt },
+        data: { name: body.name.trim(), description: body.description === undefined ? current.description :
+          body.description?.trim() || null, startsAt: startsAt ?? null, ...calendar, scheduledEventError: null },
+      });
+      if (!changed.count) {
+        json(response, 409, { error: "Event changed. Refresh and retry." });
+        return true;
+      }
+      await publishEventAndCalendar(current.id);
+      jsonAndNotifyEventsChanged(response, 200, await eventDetails(current.id, eventContext));
+      return true;
+    }
     if (request.method === "GET" && eventMatch) {
       const event = await eventDetails(eventMatch[1], eventContext);
       if (!event) {
@@ -697,7 +771,7 @@ export const handleApiRequest = async (
       }
 
       await endEvent(event.id);
-      await publishEventPanel(event.id);
+      await publishEventAndCalendar(event.id);
       await publishLootPanel(event.id);
       jsonAndNotifyEventsChanged(
         response,
@@ -1093,6 +1167,11 @@ export const handleApiRequest = async (
 
     return false;
   } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "P2002" &&
+        error.message.includes("scheduledEventId")) {
+      json(response, 409, { error: "That Discord event is already linked to another signup." });
+      return true;
+    }
     const message = error instanceof Error ? error.message : "Unexpected API error.";
     json(response, 500, { error: message });
     return true;

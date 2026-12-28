@@ -27,6 +27,7 @@ export type DiscordSettings = {
   discordClientSecret?: string;
   adminDiscordUserIds?: string;
   eventOutputMode?: "channel" | "thread";
+  scheduledEventsByGuild?: Record<string, boolean>;
   discordEventPublishingEnabled?: boolean;
   eventOutputChannelId?: string;
   lootOutputChannelId?: string;

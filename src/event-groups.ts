@@ -5,6 +5,7 @@ export type ActivityKind = "FLEET" | "GROUND";
 export type ScheduleMode = "EVENT_START" | "SPECIFIC_TIME" | "AFTER_GROUP" | "AS_DIRECTED";
 
 export type ActivityRoleSeed = {
+  buttonLabel?: string;
   label: string;
   capacity: number;
 };
@@ -17,7 +18,7 @@ export type ActivityGroupSeed = {
   startsAt?: Date;
   timingNote?: string;
   predecessorKey?: string;
-  ships: Array<{ name: string; roles: ActivityRoleSeed[] }>;
+  ships: Array<{ name: string; shipDescription?: string; roles: ActivityRoleSeed[] }>;
   roles: ActivityRoleSeed[];
 };
 
@@ -33,6 +34,7 @@ const parseRole = (value: unknown, fallback: string): ActivityRoleSeed => {
   }
 
   return {
+    ...(cleanText(record.buttonLabel, "", 80) ? { buttonLabel: cleanText(record.buttonLabel, "", 80) } : {}),
     label: cleanText(record.label, fallback, 80),
     capacity,
   };
@@ -80,6 +82,7 @@ export const normalizeActivityGroups = (value: unknown): ActivityGroupSeed[] => 
             throw new Error(`${name}, Ship ${shipIndex + 1} needs at least one role.`);
           }
           return {
+            ...(cleanText(shipRecord.shipDescription, "", 500) ? { shipDescription: cleanText(shipRecord.shipDescription, "", 500) } : {}),
             name: cleanText(shipRecord.name, `Ship ${shipIndex + 1}`),
             roles,
           };

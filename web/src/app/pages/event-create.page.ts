@@ -1,3 +1,5 @@
+import { CalendarFieldsComponent } from "../components/calendar-fields.component";
+import { calendarInput, signupLabel, signupPages } from "../utils/event-publishing";
 import { CommonModule } from "@angular/common";
 import { ChangeDetectorRef, Component, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
@@ -26,6 +28,7 @@ import { DateTime24Pipe } from "../utils/date-time-24.pipe";
 type AssignmentGroup = "ship" | "ground" | "extra";
 
 type RoleTemplate = {
+  buttonLabel?: string;
   category: string;
   group: AssignmentGroup;
   label: string;
@@ -33,11 +36,13 @@ type RoleTemplate = {
 };
 
 type CrewRole = {
+  buttonLabel?: string;
   label: string;
   capacity: number;
 };
 
 type ShipGroup = {
+  shipDescription?: string;
   name: string;
   crewCount: number;
   roles: CrewRole[];
@@ -65,6 +70,7 @@ type GroundTeamGroup = ScheduleFields & {
   selector: "app-event-create-page",
   standalone: true,
   imports: [
+    CalendarFieldsComponent,
     CommonModule,
     DateTime24Pipe,
     FormsModule,
@@ -82,6 +88,10 @@ type GroundTeamGroup = ScheduleFields & {
 })
 export class EventCreatePage implements OnInit {
   readonly timeZoneLabel = browserTimeZoneLabel();
+  scheduledEventsEnabled = false;
+  readonly signupLabel = signupLabel;
+  trackIndex(index: number) { return index; }
+  get pages() { return signupPages(this.previewSlots()); }
   saving = false;
   error = "";
   createdEvent?: { id: string; name: string; activeServerName?: string };
@@ -96,6 +106,7 @@ export class EventCreatePage implements OnInit {
     description: "",
     logoUrl: "",
     startsAt: "",
+    durationMinutes: 120,
     preset: "combat-op",
     lootDurationHours: 24,
     resourceLootPolicy: "ANY",
@@ -134,8 +145,10 @@ export class EventCreatePage implements OnInit {
       return;
     }
 
+    let calendar;
     let groups: ActivityGroupInput[];
     try {
+      calendar = calendarInput(this.form, startsAt);
       groups = this.groupsForSubmit();
     } catch (error) {
       this.error = error instanceof Error ? error.message : "Check the fleet and ground-team schedules.";
@@ -144,6 +157,10 @@ export class EventCreatePage implements OnInit {
 
     const input = {
       ...this.form,
+      ...calendar,
+      scheduledEventLocation: calendar.scheduledEventLocation,
+      scheduledEventId: calendar.scheduledEventId,
+      durationMinutes: calendar.durationMinutes,
       startsAt,
       preset: "custom",
       groups,
@@ -169,6 +186,7 @@ export class EventCreatePage implements OnInit {
         description: "",
         logoUrl: "",
         startsAt: "",
+        durationMinutes: 120,
         preset: this.defaultTemplateId() ?? "combat-op",
         lootDurationHours: 24,
         resourceLootPolicy: "ANY",
@@ -252,13 +270,15 @@ export class EventCreatePage implements OnInit {
 
   private loadTemplates() {
     this.api.listTemplates().subscribe({
-      next: ({ templates }) => {
+      next: ({ templates, scheduledEventsEnabled }) => {
+        this.scheduledEventsEnabled = scheduledEventsEnabled === true;
         this.templates = templates;
         const defaultTemplateId = this.defaultTemplateId();
         if (defaultTemplateId && this.form.preset === "combat-op") {
           this.form.preset = defaultTemplateId;
           this.applyTemplate(defaultTemplateId);
         }
+        this.changeDetector.markForCheck();
       },
       error: (error) => {
         console.warn("Could not load event templates:", error);
@@ -436,7 +456,7 @@ export class EventCreatePage implements OnInit {
         const shipRoles = new Map<string, CrewRole[]>();
         for (const slot of template.slots.filter((item) => item.groupId === group.id)) {
           const roles = shipRoles.get(slot.category) ?? [];
-          roles.push({ label: slot.label, capacity: slot.capacity });
+          roles.push({ label: slot.label, buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity });
           shipRoles.set(slot.category, roles);
         }
         return {
@@ -448,6 +468,7 @@ export class EventCreatePage implements OnInit {
           timingNote: group.timingNote ?? "",
           ships: [...shipRoles].map(([name, roles], shipIndex) => ({
             name: name || `Ship ${shipIndex + 1}`,
+            shipDescription: template.slots.find(slot => slot.groupId === group.id && slot.category === name)?.shipDescription ?? undefined,
             crewCount: this.roleTotal(roles),
             roles,
           })),
@@ -459,7 +480,7 @@ export class EventCreatePage implements OnInit {
       .map((group, teamIndex) => {
         const roles = template.slots
           .filter((item) => item.groupId === group.id)
-          .map((slot) => ({ label: slot.label, capacity: slot.capacity }));
+          .map((slot) => ({ label: slot.label, buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity }));
         return {
           clientId: clientIds.get(group.id)!,
           name: group.name || `Ground Team ${teamIndex + 1}`,
@@ -481,7 +502,7 @@ export class EventCreatePage implements OnInit {
     for (const slot of template.slots) {
       const target = slot.assignmentGroup === "ground" ? groundGroups : shipGroups;
       const roles = target.get(slot.category) ?? [];
-      roles.push({ label: slot.label, capacity: slot.capacity });
+      roles.push({ label: slot.label, buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity });
       target.set(slot.category, roles);
     }
     this.fleets = shipGroups.size
@@ -489,6 +510,7 @@ export class EventCreatePage implements OnInit {
           ...this.scheduleDefaults("FLEET", 0),
           ships: [...shipGroups].map(([name, roles], index) => ({
             name: name || `Ship ${index + 1}`,
+            shipDescription: template.slots.find(slot => slot.assignmentGroup === "ship" && slot.category === name)?.shipDescription ?? undefined,
             crewCount: this.roleTotal(roles),
             roles,
           })),
@@ -545,7 +567,7 @@ export class EventCreatePage implements OnInit {
           slots.push({
             category,
             group: "ship",
-            label: role.label.trim() || "Crew",
+            buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Crew",
             capacity: this.safeCapacity(role.capacity),
           });
         }
@@ -558,7 +580,7 @@ export class EventCreatePage implements OnInit {
         slots.push({
           category,
           group: "ground",
-          label: role.label.trim() || "Ground crew",
+          buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Ground Crew",
           capacity: this.safeCapacity(role.capacity),
         });
       }
@@ -583,9 +605,9 @@ export class EventCreatePage implements OnInit {
       name: fleet.name.trim() || `Fleet ${index + 1}`,
       ...this.scheduleForSubmit(fleet),
       ships: fleet.ships.map((ship, shipIndex) => ({
-        name: ship.name.trim() || `Ship ${shipIndex + 1}`,
+        shipDescription: ship.shipDescription?.trim() || undefined, name: ship.name.trim() || `Ship ${shipIndex + 1}`,
         roles: ship.roles.map((role) => ({
-          label: role.label.trim() || "Crew",
+          buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Crew",
           capacity: this.safeCapacity(role.capacity),
         })),
       })),
@@ -595,7 +617,7 @@ export class EventCreatePage implements OnInit {
       name: team.name.trim() || `Ground Team ${index + 1}`,
       ...this.scheduleForSubmit(team),
       roles: team.roles.map((role) => ({
-        label: role.label.trim() || "Ground Crew",
+        buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Ground Crew",
         capacity: this.safeCapacity(role.capacity),
       })),
     }))];

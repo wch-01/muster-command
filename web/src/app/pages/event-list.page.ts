@@ -10,6 +10,8 @@ import { type EventSummary } from "../services/api.service";
 import { browserTimeZoneLabel } from "../utils/event-time";
 import { DateTime24Pipe } from "../utils/date-time-24.pipe";
 
+type PastScope = "mine" | "organized" | "all";
+
 @Component({
   selector: "app-event-list-page",
   standalone: true,
@@ -21,6 +23,14 @@ export class EventListPage implements OnInit, OnDestroy {
   readonly timeZoneLabel = browserTimeZoneLabel();
   @ViewChild(IonContent) private content?: IonContent;
   mode: "active" | "past" = "active";
+  readonly filters = [
+    { scope: "mine", label: "My Events", empty: "No past events you organized or participated in on this server." },
+    { scope: "organized", label: "Organized by Me", empty: "You haven’t organized any past events on this server." },
+    { scope: "all", label: "All Server Events", empty: "No past events for this server." },
+  ] as const;
+  filter: (typeof this.filters)[number] = this.filters[0];
+  loading = false;
+  private request?: AbortController;
   events: EventSummary[] = [];
   expandedEventIds = new Set<string>();
   highlightedEventId = "";
@@ -40,6 +50,10 @@ export class EventListPage implements OnInit, OnDestroy {
   ngOnInit() {
     this.routeSubscription = this.route.data.subscribe((data) => {
       this.mode = data["mode"] === "past" ? "past" : "active";
+      if (this.mode === "past" && this.getSessionValue("muster-event-return-highlight")) {
+        const scope = this.getSessionValue("muster-past-return-scope");
+        this.filter = this.filters.find(item => item.scope === scope) ?? this.filters[0];
+      }
       this.restoreListState();
       void this.loadEvents();
       this.syncEventStream();
@@ -47,21 +61,36 @@ export class EventListPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.request?.abort();
     this.routeSubscription?.unsubscribe();
     this.stream?.close();
     if (this.copiedTimeoutId) window.clearTimeout(this.copiedTimeoutId);
   }
 
+  selectScope(scope: PastScope) {
+    const filter = this.filters.find(item => item.scope === scope);
+    if (!filter || (filter === this.filter && !this.error)) return;
+    this.filter = filter;
+    this.events = [];
+    this.restoreListPosition = false;
+    void this.loadEvents();
+  }
+
   async loadEvents() {
+    this.request?.abort();
+    this.request = new AbortController();
+    const { signal } = this.request;
+    this.loading = true;
     this.error = "";
     this.refreshView();
 
     try {
-      const url = this.mode === "active" ? "/api/events?status=OPEN" : "/api/events?status=CLOSED&mine=yes";
-      const response = await fetch(url, { credentials: "same-origin" });
+      const url = this.mode === "active" ? "/api/events?status=OPEN" : `/api/events?status=CLOSED&scope=${this.filter.scope}`;
+      const response = await fetch(url, { credentials: "same-origin", signal });
       const body = (await response.json().catch(() => undefined)) as EventSummary[] | { error?: string } | undefined;
 
-      if (!response.ok) {
+      if (signal.aborted) return;
+      if (!response.ok || !Array.isArray(body)) {
         this.events = [];
         this.error =
           body && !Array.isArray(body) && body.error
@@ -72,8 +101,9 @@ export class EventListPage implements OnInit, OnDestroy {
         return;
       }
 
-      this.events = Array.isArray(body) ? body : [];
+      this.events = body;
     } catch (error) {
+      if (signal.aborted) return;
       this.events = [];
       this.error =
         error instanceof Error
@@ -82,8 +112,11 @@ export class EventListPage implements OnInit, OnDestroy {
             ? "Could not load active events."
             : "Could not load past events.";
     } finally {
-      this.refreshView();
-      void this.restoreScrollPosition();
+      if (!signal.aborted) {
+        this.loading = false;
+        this.refreshView();
+        void this.restoreScrollPosition(signal);
+      }
     }
   }
 
@@ -168,6 +201,7 @@ export class EventListPage implements OnInit, OnDestroy {
   async openEvent(eventId: string, openLoot = false) {
     await this.saveScrollPosition();
     this.setSessionValue("muster-event-return-highlight", eventId);
+    if (this.mode === "past") this.setSessionValue("muster-past-return-scope", this.filter.scope);
     await this.router.navigate(["/events", eventId], {
       queryParams: {
         from: this.mode === "past" ? "past-events" : "active-events",
@@ -223,14 +257,14 @@ export class EventListPage implements OnInit, OnDestroy {
     }
   }
 
-  private async restoreScrollPosition() {
+  private async restoreScrollPosition(signal: AbortSignal) {
     if (!this.restoreListPosition || !this.content) {
       return;
     }
     this.restoreListPosition = false;
     const savedPosition = Number(this.getSessionValue(this.stateKey("scroll")) || 0);
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    await this.content.scrollToPoint(0, savedPosition, 0);
+    if (!signal.aborted) await this.content.scrollToPoint(0, savedPosition, 0);
   }
 
   private getSessionValue(key: string) {

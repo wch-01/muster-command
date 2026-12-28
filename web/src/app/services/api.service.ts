@@ -40,7 +40,9 @@ export type LootRaffle = {
   items: LootItem[];
 };
 
-export type EventSummary = {
+export type EventSummary = CalendarFields & {
+  guildId?: string;
+  scheduledEventError?: string | null;
   id: string;
   createdById: string;
   createdByName: string;
@@ -60,6 +62,8 @@ export type EventSummary = {
     id: string;
     groupId: string | null;
     category: string;
+    shipDescription?: string | null;
+    buttonLabel?: string | null;
     assignmentGroup: "ship" | "ground" | "extra";
     label: string;
     capacity: number;
@@ -115,15 +119,29 @@ export type ActivityGroupInput = {
   timingNote?: string;
   predecessorClientId?: string;
   ships?: Array<{
+    shipDescription?: string;
     name: string;
-    roles: Array<{ label: string; capacity: number }>;
+    roles: Array<{ label: string; buttonLabel?: string; capacity: number }>;
   }>;
-  roles?: Array<{ label: string; capacity: number }>;
+  roles?: Array<{ label: string; buttonLabel?: string; capacity: number }>;
 };
 
 export type CreatedEventDetails = EventDetails;
 
-export type CreateEventInput = {
+export type CalendarFields = {
+  publishScheduledEvent?: boolean;
+  scheduledEventId?: string | null;
+  scheduledEventLocation?: string | null;
+  durationMinutes?: number;
+};
+
+export type EventUpdate = CalendarFields & {
+  name: string;
+  description: string;
+  startsAt: string | null;
+};
+
+export type CreateEventInput = CalendarFields & {
   name: string;
   description?: string;
   logoUrl?: string;
@@ -141,6 +159,8 @@ export type CreateEventInput = {
 };
 
 export type TemplateSlot = {
+  shipDescription?: string | null;
+  buttonLabel?: string | null;
   id: string;
   groupId: string | null;
   category: string;
@@ -188,6 +208,8 @@ export type SaveTemplateInput = {
   groups?: ActivityGroupInput[];
   slots?: Array<{
     category: string;
+    shipDescription?: string | null;
+    buttonLabel?: string | null;
     assignmentGroup: "ship" | "ground";
     label: string;
     capacity: number;
@@ -249,6 +271,7 @@ export type ServerProfile = {
 };
 
 export type AdminSettings = {
+  scheduledEventsEnabled: boolean;
   discordEventPublishingEnabled: boolean;
   eventOutputMode: "channel" | "thread";
   eventOutputChannelId: string;
@@ -310,12 +333,16 @@ export class ApiService {
     return this.http.get<EventDetails>(`/api/events/${id}`);
   }
 
+  updateEvent(id: string, input: EventUpdate) {
+    return this.http.patch<EventDetails>(`/api/events/${id}`, input);
+  }
+
   createEvent(input: CreateEventInput) {
     return this.http.post<CreatedEventDetails>("/api/events", input);
   }
 
   listTemplates() {
-    return this.http.get<{ templates: EventTemplateSummary[] }>("/api/templates");
+    return this.http.get<{ templates: EventTemplateSummary[]; scheduledEventsEnabled?: boolean }>("/api/templates");
   }
 
   createTemplate(input: SaveTemplateInput) {

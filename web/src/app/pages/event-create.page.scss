@@ -74,16 +74,22 @@ ion-content {
 .crew-settings-intro p { margin: 4px 0 0; }
 .crew-settings-intro .toggle-field { background: #f8fafc; border-radius: 7px; padding: 10px 12px; }
 
-.sequence-list { display: grid; gap: 7px; margin-bottom: 18px; }
-.sequence-list div { align-items: center; background: rgba(255,255,255,.08); border-radius: 5px; display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; }
 .preview-group + .preview-group { margin-top: 18px; }
 .preview-group h3 { color: #fff; font-size: 16px; margin: 0 0 10px; }
 .sr-only { height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; width: 1px; clip: rect(0, 0, 0, 0); }
 
 @media (max-width: 800px) {
-  .create-form-grid, .activity-fields, .unit-fields { grid-template-columns: 1fr; }
+  .site-page-frame, .event-create-page, .create-form-grid, .activity-fields, .unit-fields, .form-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-field input, .form-field select, .form-field textarea { min-width: 0; }
   .form-span-two, .activity-note { grid-column: auto; }
   .builder-heading, .activity-header, .unit-footer { align-items: flex-start; flex-direction: column; }
   .roles-heading { display: none; }
-  .role-row { grid-template-columns: 1fr 90px auto; }
+  .role-row { grid-template-columns: minmax(0, 1fr) 64px auto; }
 }
+
+.discord-preview { overflow-wrap: anywhere; }
+.signup { display: inline-block; max-width: 100%; background: #4752c4; color: white; border-radius: 5px; padding: 7px 12px; margin: 3px; }
+.signup.locked { background: #4e5058; }
+.signup.leave { background: #ba2933; }

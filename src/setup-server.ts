@@ -245,6 +245,7 @@ const readJsonBody = async <T>(request: import("node:http").IncomingMessage) => 
 };
 
 type AdminSettingsInput = {
+  scheduledEventsEnabled?: boolean;
   discordEventPublishingEnabled?: boolean;
   eventOutputMode?: "channel" | "thread";
   eventOutputChannelId?: string;
@@ -444,6 +445,7 @@ export const startSetupServer = async () => {
             : { roles: [], users: [], userListAvailable: false };
           sendJson(response, 200, {
             settings: {
+              scheduledEventsEnabled: settings.scheduledEventsByGuild?.[activeGuildId ?? ""] ?? false,
               discordEventPublishingEnabled: settings.discordEventPublishingEnabled ?? false,
               eventOutputMode: settings.eventOutputMode ?? "channel",
               eventOutputChannelId: settings.eventOutputChannelId ?? "",
@@ -477,6 +479,9 @@ export const startSetupServer = async () => {
               })
             : settings.commandAccessByGuild;
           await saveSettings({
+            scheduledEventsByGuild: activeGuildId && typeof body.scheduledEventsEnabled === "boolean"
+              ? { ...settings.scheduledEventsByGuild, [activeGuildId]: body.scheduledEventsEnabled }
+              : settings.scheduledEventsByGuild,
             discordEventPublishingEnabled: Boolean(body.discordEventPublishingEnabled),
             eventOutputMode: outputMode,
             eventOutputChannelId: body.eventOutputChannelId,

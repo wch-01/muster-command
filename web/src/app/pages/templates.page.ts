@@ -9,11 +9,13 @@ import { ApiService, type ActivityGroupInput, type EventTemplateSummary, type Sa
 import { isoToLocalDateTime, localDateTimeToIso } from "../utils/event-time";
 
 type CrewRole = {
+  buttonLabel?: string;
   label: string;
   capacity: number;
 };
 
 type TemplateGroup = {
+  shipDescription?: string;
   name: string;
   crewCount: number;
   roles: CrewRole[];
@@ -274,14 +276,14 @@ export class TemplatesPage implements OnInit, OnDestroy {
         scheduleMode: fleet.scheduleMode, predecessorClientId: fleet.scheduleMode === "AFTER_GROUP" ? fleet.predecessorClientId : undefined,
         startsAt: fleet.scheduleMode === "SPECIFIC_TIME" ? localDateTimeToIso(fleet.startsAt) : undefined,
         timingNote: fleet.timingNote.trim() || undefined,
-        ships: fleet.ships.map((ship, shipIndex) => ({ name: ship.name.trim() || `Ship ${shipIndex + 1}`, roles: ship.roles.map((role) => ({ label: role.label.trim() || "Crew", capacity: this.safeCapacity(role.capacity) })) })),
+        ships: fleet.ships.map((ship, shipIndex) => ({ shipDescription: ship.shipDescription?.trim() || undefined, name: ship.name.trim() || `Ship ${shipIndex + 1}`, roles: ship.roles.map((role) => ({ buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Crew", capacity: this.safeCapacity(role.capacity) })) })),
       })),
       ...this.draft.groundTeams.map((team, index) => ({
         clientId: team.clientId, kind: "GROUND" as const, name: team.name.trim() || `Ground Team ${index + 1}`,
         scheduleMode: team.scheduleMode, predecessorClientId: team.scheduleMode === "AFTER_GROUP" ? team.predecessorClientId : undefined,
         startsAt: team.scheduleMode === "SPECIFIC_TIME" ? localDateTimeToIso(team.startsAt) : undefined,
         timingNote: team.timingNote.trim() || undefined,
-        roles: team.roles.map((role) => ({ label: role.label.trim() || "Ground Crew", capacity: this.safeCapacity(role.capacity) })),
+        roles: team.roles.map((role) => ({ buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Ground Crew", capacity: this.safeCapacity(role.capacity) })),
       })),
     ];
 
@@ -319,11 +321,12 @@ export class TemplatesPage implements OnInit, OnDestroy {
 
     for (const slot of template.slots.filter((item) => item.assignmentGroup === group)) {
       const roles = groups.get(slot.category) ?? [];
-      roles.push({ label: slot.label, capacity: slot.capacity });
+      roles.push({ label: slot.label, buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity });
       groups.set(slot.category, roles);
     }
 
     return Array.from(groups.entries()).map(([name, roles], index) => ({
+      shipDescription: template.slots.find(slot => slot.assignmentGroup === group && slot.category === name)?.shipDescription ?? undefined,
       name: name || `${fallback} ${index + 1}`,
       crewCount: this.roleTotal(roles),
       roles,
@@ -371,7 +374,7 @@ export class TemplatesPage implements OnInit, OnDestroy {
     const groups = template.groups?.filter((group) => group.kind === "GROUND") ?? [];
     if (!groups.length) return this.slotsToGroups(template, "ground", "Ground Team").map((team, index) => ({ ...this.scheduleDefaults("GROUND", index), ...team }));
     return groups.map((group, index) => {
-      const roles = template.slots.filter((slot) => slot.groupId === group.id).map((slot) => ({ label: slot.label, capacity: slot.capacity }));
+      const roles = template.slots.filter((slot) => slot.groupId === group.id).map((slot) => ({ label: slot.label, buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity }));
       return { clientId: ids.get(group.id)!, name: group.name || `Ground Team ${index + 1}`, scheduleMode: group.scheduleMode, startsAt: isoToLocalDateTime(group.startsAt),
         predecessorClientId: group.predecessorGroupId ? ids.get(group.predecessorGroupId) ?? "" : "", timingNote: group.timingNote ?? "",
         crewCount: this.roleTotal(roles), roles };

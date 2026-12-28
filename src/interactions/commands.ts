@@ -155,11 +155,15 @@ const handleEventCommand = async (interaction: ChatInputCommandInteraction) => {
 
     const eventId = interaction.options.getString("event_id", true);
     const existingEvent = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!existingEvent) {
+    if (!existingEvent || existingEvent.guildId !== interaction.guildId) {
       await interaction.editReply("I could not find an event with that ID.");
       return;
     }
     const event = await endEvent(eventId);
+    if (event.scheduledEventId) {
+      const { syncScheduledEvent } = await import("../events/discord-calendar.js");
+      await syncScheduledEvent(interaction.client, eventId);
+    }
     const raffle = await getRaffleByEventId(eventId);
 
     await sendReport(interaction, event.reportChannelId, eventReportEmbed(event));

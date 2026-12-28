@@ -6,7 +6,7 @@
 
 Muster Command is a Discord bot and companion web application for gaming communities that run coordinated events. Inspired by large Star Citizen operations, it helps any community organize groups and roles, track attendance, and distribute shared event loot.
 
-**Project status:** Active development · **Version:** 1.0.0<br>
+**Project status:** Active development · **Version:** 1.1.0<br>
 **Official website:** [mustercommand.com](https://mustercommand.com)
 
 ## Official project
@@ -40,7 +40,7 @@ Third-party forks and independently hosted installations are not necessarily ope
 
 For a local source installation:
 
-- Node.js 22 or newer
+- Node.js 22.22.2 or later in the 22.x line, or 24.15.0 or later in the 24.x line
 - npm
 - PostgreSQL 16 or a compatible PostgreSQL server
 - A Discord application with a bot user
@@ -199,8 +199,6 @@ docker compose --env-file .env.prod up --build -d
 - Treat `.env` files, database backups, and the settings volume as sensitive operational data.
 - Independently hosted instances are responsible for their own updates, backups, privacy practices, and support.
 
-If you operate a modified version for users over a network, review the source-offer requirements in section 13 of the AGPL-3.0. The web footer in the official version links to its corresponding source repository.
-
 ## Contributing
 
 Bug reports and feature suggestions are welcome. Development of the official Muster Command project is currently handled exclusively by Web Craft House, and unsolicited code contributions are not being accepted at this time. See [CONTRIBUTING.md](CONTRIBUTING.md) for the current policy.
@@ -213,17 +211,15 @@ Repository administrators should enable GitHub secret scanning and push protecti
 
 ## License
 
-The Muster Command software source code is licensed under the [GNU Affero General Public License v3.0](LICENSE), identified as `AGPL-3.0-only`.
+Starting with v1.1.0, Muster Command is source-available under [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/). See the [LICENSE](LICENSE) file for the full terms.
 
-In plain English, the AGPL permits people to inspect, use, modify, and redistribute the covered source code under its terms. Covered modified versions distributed to others must remain available under the AGPL, and users who interact with a modified network-hosted version must be offered access to its corresponding source as required by section 13.
-
-This summary is not legal advice. If this summary conflicts with the `LICENSE` file, the complete license text controls.
+Earlier copies released under AGPL-3.0-only remain under that license.
 
 ### Trademark
 
 **Muster Command™**, the Muster Command name, logo, iconography, and associated branding are trademarks of Web Craft House.
 
-The GNU Affero General Public License v3.0 applies to the Muster Command software source code, but does not grant permission to use the Muster Command name, logos, or branding to identify modified, redistributed, or independently hosted versions of the software in a manner that suggests they are official, endorsed by, or affiliated with Web Craft House.
+The software license does not grant permission to use the Muster Command name, logos, or branding to identify modified, redistributed, or independently hosted versions of the software in a manner that suggests they are official, endorsed by, or affiliated with Web Craft House.
 
 Forks and derivative projects should use their own name and branding unless explicit permission has been granted by Web Craft House.
 
@@ -231,6 +227,6 @@ References to “Muster Command” may still be used as reasonably necessary to 
 
 ## Support Muster Command
 
-Muster Command is free and open source. If you find it useful and would like to support continued development, hosting, and maintenance, you can support Web Craft House on Buy Me a Coffee:
+If you find it useful and would like to support continued development, hosting, and maintenance, you can support Web Craft House on Buy Me a Coffee:
 
 [buymeacoffee.com/webcrafthouse](https://buymeacoffee.com/webcrafthouse)

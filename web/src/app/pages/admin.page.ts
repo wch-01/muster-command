@@ -36,6 +36,7 @@ export class AdminPage implements OnInit {
     this.error = "";
     this.api.getAdmin().subscribe({
       next: (data) => {
+        data.settings.scheduledEventsEnabled ??= false;
         this.data = data;
         this.loadChannels();
         this.changeDetector.detectChanges();

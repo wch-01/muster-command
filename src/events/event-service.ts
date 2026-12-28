@@ -36,6 +36,7 @@ export const createEvent = async (input: {
   description?: string;
   logoUrl?: string;
   startsAt?: Date;
+  calendar?: import("../calendar-input.js").CalendarOptions;
   lootDurationHours: number;
   resourceLootPolicy?: string;
   resourceInstructions?: string;
@@ -69,6 +70,7 @@ export const createEvent = async (input: {
       description: input.description,
       logoUrl: input.logoUrl,
       startsAt: input.startsAt,
+      ...input.calendar,
       lootDurationHours: input.lootDurationHours,
       resourceLootPolicy: input.resourceLootPolicy ?? "ANY",
       resourceInstructions: input.resourceInstructions,
@@ -101,14 +103,16 @@ export const createEvent = async (input: {
       createdGroups.set(group.key, createdGroup.id);
 
       const roles = group.kind === "FLEET"
-        ? group.ships.flatMap((ship) => ship.roles.map((role) => ({ ...role, category: ship.name })))
-        : group.roles.map((role) => ({ ...role, category: group.name }));
+        ? group.ships.flatMap((ship) => ship.roles.map((role) => ({ ...role, category: ship.name, shipDescription: ship.shipDescription })))
+        : group.roles.map((role) => ({ ...role, category: group.name, shipDescription: undefined }));
       for (const role of roles) {
         await tx.crewSlot.create({
           data: {
             eventId: event.id,
             groupId: createdGroup.id,
             category: role.category,
+            shipDescription: role.shipDescription,
+            buttonLabel: role.buttonLabel,
             assignmentGroup: group.kind === "FLEET" ? "ship" : "ground",
             label: role.label,
             capacity: role.capacity,

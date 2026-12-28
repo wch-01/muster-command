@@ -23,6 +23,15 @@
   white-space: nowrap;
 }
 
+@media (max-width: 520px) {
+  .event-tabs a {
+    flex: 1;
+    padding: 10px 4px;
+    text-align: center;
+    white-space: normal;
+  }
+}
+
 .event-tabs a.active {
   background: #ffffff;
   border-color: #d8dee9;

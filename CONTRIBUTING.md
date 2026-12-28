@@ -1,6 +1,6 @@
 # Contributing
 
-Muster Command is open source, but the official project is currently developed and maintained exclusively by Web Craft House.
+Muster Command is source-available. Web Craft House currently develops and maintains the official project.
 
 ## Welcome
 
@@ -16,8 +16,6 @@ Muster Command is open source, but the official project is currently developed a
 - Third-party code contributions
 - Large refactors or alternate implementations submitted for inclusion in the official project
 
-Opening the source code does not imply that outside code contributions will be accepted into the official Muster Command repository.
-
 If a pull request is submitted without prior invitation, it may be closed without review.
 
-Users are free to fork and modify Muster Command according to the terms of the GNU Affero General Public License v3.0 (`AGPL-3.0-only`).
+Before forking or modifying v1.1.0, review [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/) and the [LICENSE](LICENSE) file. Earlier copies released under AGPL-3.0-only remain under that license.

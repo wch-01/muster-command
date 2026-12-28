@@ -37,6 +37,7 @@
             <span class="field-label">Description</span>
             <textarea rows="4" [(ngModel)]="form.description"></textarea>
           </label>
+          <mc-calendar-fields class="form-span-two" *ngIf="scheduledEventsEnabled" [fields]="form" />
           <section class="loot-settings form-span-two">
             <div class="builder-heading">
               <div>
@@ -159,11 +160,13 @@
                     <input type="number" min="1" max="25" [(ngModel)]="ship.crewCount" />
                   </label>
                 </div>
+                <label class="form-field">Ship description (optional)<textarea maxlength="500" [(ngModel)]="ship.shipDescription"></textarea></label>
                 <div class="roles-heading"><span>Player roles</span><span>Slots</span><span></span></div>
                 <div class="role-row" *ngFor="let role of ship.roles; let roleIndex = index">
                   <label class="form-field compact-field"><span class="sr-only">Role name</span><input type="text" [(ngModel)]="role.label" /></label>
                   <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" min="1" max="25" [(ngModel)]="role.capacity" /></label>
                   <button class="text-button danger-text" type="button" (click)="removeShipRole(ship, roleIndex)">Remove</button>
+                  <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" placeholder="Use automatic label" /></label>
                 </div>
                 <footer class="unit-footer">
                   <span class="muted">Role slots {{ roleTotal(ship.roles) }} / planned crew {{ ship.crewCount }}</span>
@@ -214,6 +217,7 @@
               <label class="form-field compact-field"><span class="sr-only">Role name</span><input type="text" [(ngModel)]="role.label" /></label>
               <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" min="1" max="25" [(ngModel)]="role.capacity" /></label>
               <button class="text-button danger-text" type="button" (click)="removeGroundRole(team, roleIndex)">Remove</button>
+              <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" placeholder="Use automatic label" /></label>
             </div>
             <footer class="unit-footer"><span class="muted">Role slots {{ roleTotal(team.roles) }} / planned team {{ team.crewCount }}</span><button class="text-button" type="button" (click)="addGroundRole(team)">+ Add role</button></footer>
           </article>
@@ -228,17 +232,40 @@
       </ion-card-content>
     </ion-card>
 
-    <section class="discord-preview" aria-label="Event structure preview">
+    <section class="discord-preview" aria-label="Discord announcement preview">
+      <small>Discord announcement preview · OPEN</small>
       <h2>{{ form.name || "New Star Citizen Event" }}</h2>
       <p *ngIf="form.startsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">Starts: {{ form.startsAt | dateTime24 }} (local time)</p>
       <p *ngIf="form.description">{{ form.description }}</p>
-      <h3>Operation sequence</h3>
-      <div class="sequence-list"><div *ngFor="let group of allActivityGroups()"><strong>{{ group.name }}</strong><span>{{ scheduleDescription(group) }}</span></div></div>
-      <section class="preview-group" *ngFor="let fleet of fleets">
-        <h3>{{ fleet.name }}</h3>
-        <div class="slot-grid" *ngFor="let ship of fleet.ships"><div class="slot-preview"><strong>{{ ship.name }}</strong><p class="muted" *ngFor="let role of ship.roles">{{ role.label }} — {{ role.capacity }} slot{{ role.capacity === 1 ? "" : "s" }}</p></div></div>
+      <section class="preview-group" *ngFor="let fleet of fleets; index as f">
+        <h3>{{ fleet.name.trim() || "Fleet " + (f + 1) }}</h3>
+        <em>{{ scheduleDescription(fleet) }}</em>
+        <p *ngIf="fleet.scheduleMode !== 'AS_DIRECTED' && fleet.timingNote">{{ fleet.timingNote }}</p>
+        <div class="slot-preview" *ngFor="let ship of fleet.ships; index as i">
+          <strong>{{ ship.name.trim() || "Ship " + (i + 1) }}</strong>
+          <p *ngIf="ship.shipDescription">{{ ship.shipDescription }}</p>
+          <p *ngFor="let role of ship.roles"><strong>{{ role.label.trim() || "Crew" }}</strong> (0/{{ role.capacity }}): Open ×{{ role.capacity }}</p>
+        </div>
       </section>
-      <section class="preview-group" *ngFor="let team of groundTeams"><h3>{{ team.name }}</h3><div class="slot-grid"><div class="slot-preview"><p class="muted" *ngFor="let role of team.roles">{{ role.label }} — {{ role.capacity }} slot{{ role.capacity === 1 ? "" : "s" }}</p></div></div></section>
+      <section class="preview-group" *ngFor="let team of groundTeams; index as i">
+        <h3>{{ team.name.trim() || "Ground Team " + (i + 1) }}</h3>
+        <em>{{ scheduleDescription(team) }}</em>
+        <p *ngIf="team.scheduleMode !== 'AS_DIRECTED' && team.timingNote">{{ team.timingNote }}</p>
+        <p *ngFor="let role of team.roles"><strong>{{ role.label.trim() || "Ground Crew" }}</strong> (0/{{ role.capacity }}): Open ×{{ role.capacity }}</p>
+      </section>
+      <p *ngIf="allowExtraCrew">Extra Crew (0/{{ extraCrewCapacity }}): Open ×{{ extraCrewCapacity }}</p>
+      <ng-container *ngIf="pages as preview">
+        <h3>Discord signup</h3>
+        <ng-container *ngIf="preview.length > 1">
+          <span class="signup">Choose a role</span>
+          <p>Having more than 23 roles opens a private menu with up to 20 roles per page.</p>
+        </ng-container>
+        <div *ngFor="let page of preview; index as i; trackBy: trackIndex">
+          <p *ngIf="preview.length > 1">Private menu · Page {{ i + 1 }} of {{ preview.length }}</p>
+          <span class="signup" [class.locked]="slot.group === 'extra'" *ngFor="let slot of page; trackBy: trackIndex">{{ signupLabel(slot) }}</span>
+        </div>
+        <span class="signup locked">📋 Copy event ID</span><span class="signup leave">Leave event</span>
+      </ng-container>
     </section>
   </main>
   <app-site-footer />

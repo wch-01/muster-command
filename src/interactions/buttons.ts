@@ -3,7 +3,7 @@ import { prisma } from "../db.js";
 import { parseCustomId } from "../custom-ids.js";
 import { getEvent } from "../events/event-service.js";
 import { assignUserToSlot } from "../events/assignment-service.js";
-import { eventComponents, eventEmbed } from "../events/event-views.js";
+import { eventComponents, eventEmbed, signupLabel, signupPage } from "../events/event-views.js";
 import { getRaffle } from "../loot/loot-service.js";
 import { lootComponents, lootEmbed } from "../loot/loot-views.js";
 
@@ -22,6 +22,48 @@ const handleEventJoin = async (interaction: ButtonInteraction, slotId: string) =
   }
 
   await interaction.update({ embeds: [eventEmbed(event)], components: eventComponents(event) });
+};
+
+const handleGuidedSignup = async (interaction: ButtonInteraction, eventId: string, action: string) => {
+  const target = interaction.customId.split(":")[3];
+  if (action === "pick") await interaction.deferUpdate();
+  const event = await getEvent(eventId);
+  if (!event || event.guildId !== interaction.guildId || event.status !== "OPEN") {
+    throw new Error("That event is no longer available for signup.");
+  }
+  if (action === "page") {
+    if (!/^\d+$/.test(target)) throw new Error("Invalid signup page.");
+    const page = signupPage(event, Number(target));
+    if (interaction.message.flags.has("Ephemeral")) await interaction.update(page);
+    else await interaction.reply({ ...page, ephemeral: true });
+    return;
+  }
+  const slot = event.slots.find(candidate => candidate.id === target);
+  if (!slot) throw new Error("That signup slot is no longer open.");
+  await assignUserToSlot({
+    slotId: slot.id,
+    expectedEventId: event.id,
+    expectedGuildId: event.guildId,
+    discordUserId: interaction.user.id,
+    discordTag: displayName(interaction),
+  });
+  await interaction.editReply({
+    content: `Signed up for **${signupLabel(event, slot)}**.`,
+    components: [],
+    allowedMentions: { parse: [] },
+  });
+  try {
+    const current = await getEvent(eventId);
+    if (!current?.messageId || current.channelId !== interaction.channelId || !interaction.channel) {
+      throw new Error("Event panel unavailable");
+    }
+    await interaction.channel.messages.edit(current.messageId, {
+      embeds: [eventEmbed(current)], components: eventComponents(current),
+    });
+  } catch (error) {
+    console.warn("Could not refresh event panel after signup", error);
+    await interaction.followUp({ content: "Your signup was saved, but the public roster could not refresh.", ephemeral: true });
+  }
 };
 
 const handleEventLeave = async (interaction: ButtonInteraction, eventId: string) => {
@@ -119,6 +161,11 @@ export const handleButton = async (interaction: ButtonInteraction) => {
   }
 
   try {
+    if (scope === "event" && (action === "page" || action === "pick")) {
+      await handleGuidedSignup(interaction, id, action);
+      return;
+    }
+
     if (scope === "event" && action === "join") {
       await handleEventJoin(interaction, id);
       return;
@@ -146,6 +193,10 @@ export const handleButton = async (interaction: ButtonInteraction) => {
       return;
     }
     const message = error instanceof Error ? error.message : "That button could not be handled.";
+    if (scope === "event" && action === "pick" && interaction.deferred) {
+      await interaction.followUp({ content: message, ephemeral: true });
+      return;
+    }
     await interaction.reply({ content: message, ephemeral: true });
   }
 };

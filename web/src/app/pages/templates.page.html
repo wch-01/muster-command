@@ -132,6 +132,7 @@
             <header><h4>{{ ship.name || "Ship " + (shipIndex + 1) }}</h4><button class="mini-button danger" type="button" (click)="removeShip(fleet, shipIndex)" [disabled]="!editing">Remove Ship</button></header>
             <div class="builder-grid">
               <label class="field-label">Ship Name/Type<input type="text" [(ngModel)]="ship.name" [disabled]="!editing" /></label>
+              <label class="field-label">Ship description (optional)<textarea maxlength="500" [(ngModel)]="ship.shipDescription" [disabled]="!editing"></textarea></label>
               <label class="field-label">Crew Count<input type="number" min="1" max="25" [(ngModel)]="ship.crewCount" [disabled]="!editing" /></label>
             </div>
             <div class="role-row header-row"><strong>Role</strong><strong>Slots</strong><span></span></div>
@@ -139,6 +140,7 @@
               <label class="field-label">Role<input type="text" [(ngModel)]="role.label" [disabled]="!editing" /></label>
               <label class="field-label">Slots<input type="number" min="1" max="25" [(ngModel)]="role.capacity" [disabled]="!editing" /></label>
               <button class="mini-button danger" type="button" (click)="removeRole(ship, roleIndex)" [disabled]="!editing">Remove</button>
+              <label class="field-label" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" [disabled]="!editing" placeholder="Use automatic label" /></label>
             </div>
             <div class="builder-footer"><span class="muted">Role Slots: {{ roleTotal(ship.roles) }} / Crew: {{ ship.crewCount }}</span><button class="mini-button" type="button" (click)="addRole(ship)" [disabled]="!editing">Add Role</button></div>
           </section>
@@ -202,6 +204,7 @@
               <input type="number" min="1" max="25" [(ngModel)]="role.capacity" [disabled]="!editing" />
             </label>
             <button class="mini-button danger" type="button" (click)="removeRole(team, roleIndex)" [disabled]="!editing">Remove</button>
+            <label class="field-label" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" [disabled]="!editing" placeholder="Use automatic label" /></label>
           </div>
           <div class="builder-footer">
             <span class="muted">Assigned Role Slots: {{ roleTotal(team.roles) }} / Crew Count: {{ team.crewCount }}</span>

@@ -15,6 +15,7 @@ import { getRaffleByEventId, publishRaffleUpdate } from "./loot/loot-service.js"
 import { eventInclude } from "./events/event-service.js";
 import { eventComponents, eventEmbed } from "./events/event-views.js";
 import type { AuthenticatedUser } from "./auth.js";
+import { syncScheduledEvent } from "./events/discord-calendar.js";
 import { loadSettings } from "./settings-store.js";
 
 let client: Client | undefined;
@@ -166,6 +167,28 @@ export const botGuildTextChannels = async (guildId: string) => {
   }
 
   return availableChannels.sort((a, b) => a.name.localeCompare(b.name));
+};
+
+export const canPublishCalendar = async (guildId: string, userId: string, link: boolean) => {
+  const guild = client?.guilds.cache.get(guildId);
+  const member = await guild?.members.fetch({ user: userId, force: true }).catch(() => undefined);
+  return !!member && (member.permissions.has(PermissionFlagsBits.ManageEvents) ||
+    (!link && member.permissions.has(PermissionFlagsBits.CreateEvents)));
+};
+
+export const publishEventAndCalendar = async (eventId: string) => {
+  try {
+    await publishEventPanel(eventId);
+  } finally {
+    if (client?.isReady()) {
+      await syncScheduledEvent(client, eventId);
+    } else {
+      await prisma.event.updateMany({
+        where: { id: eventId, OR: [{ publishScheduledEvent: true }, { scheduledEventId: { not: null } }] },
+        data: { scheduledEventError: "Bot offline. Retry calendar sync after reconnecting." },
+      });
+    }
+  }
 };
 
 export const publishEventPanel = async (eventId: string) => {

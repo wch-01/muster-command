@@ -1,7 +1,7 @@
 {
   "name": "muster-command",
-  "version": "1.0.0",
-  "license": "AGPL-3.0-only",
+  "version": "1.1.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,30 +13,30 @@
     "commands:deploy": "tsx src/deploy-commands.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push --accept-data-loss",
-    "test": "tsx --test src/command-access.test.ts src/event-input.test.ts src/event-groups.test.ts src/events/event-views.test.ts src/events/schedule-conflicts.test.ts src/loot/loot-eligibility.test.ts src/loot/loot-rules.test.ts web/src/app/utils/event-time.test.ts",
+    "test": "tsx --test src/command-access.test.ts src/event-input.test.ts src/calendar-input.test.ts src/events/discord-calendar.test.ts web/src/app/utils/event-publishing.test.ts src/event-groups.test.ts src/events/event-views.test.ts src/events/schedule-conflicts.test.ts src/loot/loot-eligibility.test.ts src/loot/loot-rules.test.ts web/src/app/utils/event-time.test.ts src/settings-store.test.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@angular/animations": "^21.2.21",
-    "@angular/common": "^21.2.21",
-    "@angular/compiler": "^21.2.21",
-    "@angular/core": "^21.2.21",
-    "@angular/forms": "^21.2.21",
-    "@angular/platform-browser": "^21.2.21",
-    "@angular/router": "^21.2.21",
+    "@angular/animations": "^21.2.28",
+    "@angular/common": "^21.2.28",
+    "@angular/compiler": "^21.2.28",
+    "@angular/core": "^21.2.28",
+    "@angular/forms": "^21.2.28",
+    "@angular/platform-browser": "^21.2.28",
+    "@angular/router": "^21.2.28",
     "@ionic/angular": "^8.8.13",
     "@prisma/client": "^5.22.0",
     "discord.js": "^14.27.0",
     "dotenv": "^16.4.5",
     "rxjs": "^7.8.2",
-    "zod": "^3.23.8",
+    "zod": "4.6.7",
     "zone.js": "^0.16.2"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "^21.2.21",
-    "@angular/cli": "^21.2.21",
-    "@angular/compiler-cli": "^21.2.21",
+    "@angular/build": "^21.2.28",
+    "@angular/cli": "^21.2.28",
+    "@angular/compiler-cli": "^21.2.28",
     "@eslint/js": "^9.14.0",
     "@types/node": "^22.9.0",
     "eslint": "^9.14.0",
@@ -45,5 +45,16 @@
     "tsx": "^4.19.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.14.0"
+  },
+  "overrides": {
+    "@angular/build": {
+      "beasties": "0.5.7",
+      "semver": "7.8.6"
+    },
+    "@angular/cli": {
+      "pacote": "22.0.2",
+      "semver": "7.8.6"
+    },
+    "tar@7": "8.2.3"
   }
 }
