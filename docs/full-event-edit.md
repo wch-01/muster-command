@@ -1,0 +1,16 @@
+# Full event editing (v1.1.2)
+
+The event owner can open **Edit Event** from an open event. The editor uses the same fleet, ship, ground-team and loot configuration builder as Create Event, but preloads the existing event and saves changes to its existing ID. Event metadata, start, logo, calendar settings, loot rules/window, fleet and team schedules, dependencies, ship descriptions, role labels, capacities, Discord button labels and extra crew slots can be edited. The event template selector is intentionally omitted: applying an unrelated template must not accidentally wipe a live roster.
+
+## Data protection
+
+- Retain stable IDs of existing event groups and crew slots; only create new rows or remove explicitly omitted roles, with confirmation where occupied. No existing event, raffle, item, bid or award is recreated. Generated open loot-pool titles follow event renames; custom titles and drawn pools are untouched.
+- An occupied role, ship, fleet, ground team or extra-crew slot can be removed in the draft. On Save, the editor lists all affected signup names and roles and requires explicit confirmation. The server validates the exact assignment IDs under the event lock; a new/moved/changed signup causes a conflict and no changes. Other signups and all loot items, bids and awards remain. Removing a predecessor resets its surviving dependent schedules to As directed. Existing roles cannot be moved to another group or reduced below current occupancy. At least one regular crew role must remain.
+- Existing legacy null-group slots are presented as fleets/ground teams and safely grouped while retaining their IDs. Existing null assignment group references are reconciled transactionally. A duplicate role name is not treated as an identifier.
+- Event row locking coordinates roster editing, signup and closing the event. An optimistic revision rejects stale submissions. New schedule conflicts for signed-up participants are rejected. Validation and roster changes are atomic.
+- Edit existing Discord announcement; serialize announcement refreshes so old signup refresh cannot replace a newer roster. Refresh already-published open loot panels when their instructions/title change, without creating an additional post. Discord synchronization failure is reported after saving locally. Calendar permissions and existing linked-event constraints remain unchanged.
+- Closed/deleted events are not editable through this editor. No schema migration is required.
+
+## Validation
+
+62 host tests passed; the candidate container regression tests also cover exact signup confirmation. A disposable loopback PostgreSQL database and actual compiled browser verified edit navigation, additions/removals, retained assignments/loot/bids, stale revision with draft preservation, race between signup and removal, cross-guild/owner denial, legacy duplicate role preservation, occupied fleet removal to ground-only, occupied ground team removal to space-only, cancel/confirm, retained bids and concurrent signup rejection. Discord network/event publication itself was not tested against a Discord server. The validation used a development candidate and disposable test records; no production data was modified by these tests.

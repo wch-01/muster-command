@@ -3,7 +3,8 @@ import { calendarInput, signupLabel, signupPages } from "../utils/event-publishi
 import { CommonModule } from "@angular/common";
 import { ChangeDetectorRef, Component, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { Router } from "@angular/router";
+import { firstValueFrom } from "rxjs";
+import { ActivatedRoute, Router } from "@angular/router";
 import {
   IonButton,
   IonCard,
@@ -20,6 +21,8 @@ import {
   type CreatedEventDetails,
   type CreateEventInput,
   type EventTemplateSummary,
+  type EventDetails,
+  type EventUpdate,
   type ScheduleMode,
 } from "../services/api.service";
 import { browserTimeZoneLabel, isoToLocalDateTime, localDateTimeToIso } from "../utils/event-time";
@@ -36,6 +39,8 @@ type RoleTemplate = {
 };
 
 type CrewRole = {
+  existingId?: string;
+  occupants?: number;
   buttonLabel?: string;
   label: string;
   capacity: number;
@@ -49,6 +54,8 @@ type ShipGroup = {
 };
 
 type ScheduleFields = {
+  existingId?: string;
+  originalStart?: string | null;
   clientId: string;
   name: string;
   scheduleMode: ScheduleMode;
@@ -95,6 +102,12 @@ export class EventCreatePage implements OnInit {
   saving = false;
   error = "";
   createdEvent?: { id: string; name: string; activeServerName?: string };
+  editId = "";
+  editReady = false;
+  originalEvent?: EventDetails;
+  removalConfirmation?: Array<{ id: string; name: string; role: string }>;
+  dependencyNotice = "";
+  extraSlots: (CrewRole & { category: string })[] = [];
   allowExtraCrew = false;
   extraCrewCapacity = 25;
   fleets: FleetGroup[] = [];
@@ -119,13 +132,169 @@ export class EventCreatePage implements OnInit {
   constructor(
     private readonly api: ApiService,
     private readonly router: Router,
+    private readonly route: ActivatedRoute,
     private readonly changeDetector: ChangeDetectorRef,
   ) {
     this.applyTemplate("combat-op");
   }
 
   ngOnInit() {
-    this.loadTemplates();
+    this.editId = this.route.snapshot.paramMap.get("id") ?? "";
+    if (!this.editId) this.loadTemplates();
+  }
+
+  ionViewWillEnter() {
+    this.editId = this.route.snapshot.paramMap.get("id") ?? "";
+    if (this.editId) void this.loadForEdit();
+  }
+
+  private async loadForEdit() {
+    this.editReady = false;
+    this.error = "";
+    this.removalConfirmation = undefined;
+    this.dependencyNotice = "";
+    try {
+      const [event, options] = await Promise.all([
+        firstValueFrom(this.api.getEvent(this.editId)), firstValueFrom(this.api.listTemplates()),
+      ]);
+      if (!event.isOwner || event.status !== "OPEN" || event.archived || !event.updatedAt) {
+        this.error = "Only the owner can edit an open event.";
+        return;
+      }
+      this.originalEvent = event;
+      this.scheduledEventsEnabled = options.scheduledEventsEnabled === true;
+      this.form = {
+        name: event.name, description: event.description ?? "", logoUrl: event.logoUrl ?? "",
+        startsAt: isoToLocalDateTime(event.startsAt), preset: "custom",
+        lootDurationHours: event.lootDurationHours, resourceLootPolicy: event.resourceLootPolicy,
+        resourceInstructions: event.resourceInstructions ?? "", lootInstructions: event.lootInstructions ?? "",
+        lootAwardMethod: event.lootAwardMethod, lootRepeatWinnerMode: event.lootRepeatWinnerMode,
+        publishScheduledEvent: event.publishScheduledEvent ?? false, scheduledEventId: event.scheduledEventId,
+        scheduledEventLocation: event.scheduledEventLocation, durationMinutes: event.durationMinutes ?? 120,
+      };
+      this.fleets = [];
+      this.groundTeams = [];
+      this.extraSlots = [];
+      const role = (slot: EventDetails["slots"][number]): CrewRole => ({
+        existingId: slot.id, occupants: slot.assignments.length, label: slot.label,
+        buttonLabel: slot.buttonLabel ?? undefined, capacity: slot.capacity,
+      });
+      const schedule = (group: EventDetails["groups"][number]): ScheduleFields => ({
+        clientId: group.id, existingId: group.id, name: group.name, scheduleMode: group.scheduleMode,
+        startsAt: isoToLocalDateTime(group.startsAt), originalStart: group.startsAt,
+        predecessorClientId: group.predecessorGroupId ?? "", timingNote: group.timingNote ?? "",
+      });
+      const addFleet = (fields: ScheduleFields, slots: EventDetails["slots"]) => {
+        const ships: ShipGroup[] = [];
+        for (const slot of slots) {
+          let ship = ships.find(ship => ship.name === slot.category);
+          if (!ship) {
+            ship = { name: slot.category, shipDescription: slot.shipDescription ?? undefined, crewCount: 0, roles: [] };
+            ships.push(ship);
+          }
+          if (!ship.shipDescription && slot.shipDescription) ship.shipDescription = slot.shipDescription;
+          ship.roles.push(role(slot));
+          ship.crewCount += slot.capacity;
+        }
+        this.fleets.push({ ...fields, ships });
+      };
+      const addGround = (fields: ScheduleFields, slots: EventDetails["slots"]) => {
+        const roles = slots.map(role);
+        this.groundTeams.push({ ...fields, roles, crewCount: this.roleTotal(roles) });
+      };
+      for (const group of event.groups) {
+        const slots = event.slots.filter(slot => slot.groupId === group.id && slot.assignmentGroup !== "extra");
+        if (group.kind === "FLEET") addFleet(schedule(group), slots);
+        else addGround(schedule(group), slots);
+      }
+      // Preserve legacy slot IDs when presenting a previously ungrouped roster.
+      const legacy = event.slots.filter(slot => slot.assignmentGroup !== "extra" && !event.groups.some(g => g.id === slot.groupId));
+      const ships = legacy.filter(slot => slot.assignmentGroup === "ship");
+      if (ships.length) addFleet(this.scheduleDefaults("FLEET", this.fleets.length), ships);
+      const ground = legacy.filter(slot => slot.assignmentGroup === "ground");
+      for (const name of new Set(ground.map(slot => slot.category))) {
+        addGround({ ...this.scheduleDefaults("GROUND", this.groundTeams.length), name }, ground.filter(slot => slot.category === name));
+      }
+      this.extraSlots = event.slots.filter(slot => slot.assignmentGroup === "extra").map(slot => ({ ...role(slot), category: slot.category }));
+      this.editReady = true;
+      if (event.scheduledEventId && !this.scheduledEventsEnabled) {
+        this.error = "An admin must enable Discord calendar publishing before editing this linked event.";
+      }
+    } catch (error) {
+      this.error = (error as { error?: { error?: string } })?.error?.error ?? "Could not load the event editor.";
+    } finally { this.refreshView(); }
+  }
+
+  addExtraSlot() { this.extraSlots = [...this.extraSlots, { category: "Extra Crew", label: "Extra Crew", capacity: 25 }]; }
+  removeExtraSlot(i: number) {
+    this.extraSlots = this.extraSlots.filter((_, index) => index !== i);
+  }
+  async cancelEdit() {
+    await this.router.navigate(["/events", this.editId], { queryParams: { from: "active-events" } });
+  }
+
+  private affectedSignups() {
+    const retained = new Set([
+      ...this.fleets.flatMap(fleet => fleet.ships.flatMap(ship => ship.roles.map(role => role.existingId))),
+      ...this.groundTeams.flatMap(team => team.roles.map(role => role.existingId)),
+      ...this.extraSlots.map(role => role.existingId),
+    ]);
+    return (this.originalEvent?.slots ?? []).filter(slot => !retained.has(slot.id))
+      .flatMap(slot => slot.assignments.map(assignment => ({
+        id: assignment.id, name: assignment.discordTag, role: `${slot.category}: ${slot.label}`,
+      })));
+  }
+
+  cancelRemovalConfirmation() { this.removalConfirmation = undefined; }
+  async confirmRemoval() {
+    const ids = this.removalConfirmation?.map(signup => signup.id);
+    this.removalConfirmation = undefined;
+    if (ids) await this.saveEditedEvent(ids);
+  }
+
+  private async saveEditedEvent(confirmedRemovalIds?: string[]) {
+    const original = this.originalEvent;
+    if (!original || !this.editReady || this.saving || (original.scheduledEventId && !this.scheduledEventsEnabled)) return;
+    this.error = "";
+    const affected = this.affectedSignups();
+    if (affected.length && confirmedRemovalIds === undefined) {
+      this.removalConfirmation = affected;
+      this.refreshView();
+      return;
+    }
+    if (confirmedRemovalIds && (confirmedRemovalIds.length !== affected.length || affected.some(signup => !confirmedRemovalIds.includes(signup.id)))) {
+      this.error = "The affected crew changed; review and confirm the removal again.";
+      this.refreshView();
+      return;
+    }
+    this.saving = true;
+    this.refreshView();
+    try {
+      const startsAt = this.form.startsAt === isoToLocalDateTime(original.startsAt)
+        ? original.startsAt : localDateTimeToIso(this.form.startsAt ?? "") ?? null;
+      const input: EventUpdate = {
+        name: this.form.name.trim(), description: this.form.description?.trim() ?? "", startsAt,
+        logoUrl: this.form.logoUrl?.trim() ?? "", lootDurationHours: this.form.lootDurationHours,
+        resourceLootPolicy: this.form.resourceLootPolicy, resourceInstructions: this.form.resourceInstructions,
+        lootInstructions: this.form.lootInstructions, lootAwardMethod: this.form.lootAwardMethod,
+        lootRepeatWinnerMode: this.form.lootRepeatWinnerMode,
+        ...(this.scheduledEventsEnabled ? calendarInput(this.form, startsAt) : {}),
+        expectedUpdatedAt: original.updatedAt,
+        confirmedRemovalIds: confirmedRemovalIds ?? [],
+        groups: this.groupsForSubmit(),
+        extraCrewSlots: this.extraSlots.map(role => ({
+          existingId: role.existingId, label: role.label, category: role.category,
+          buttonLabel: role.buttonLabel?.trim() || undefined, capacity: Number(role.capacity),
+        })),
+      };
+      const event = await firstValueFrom(this.api.updateEvent(this.editId, input));
+      await this.router.navigate(["/events", this.editId], {
+        queryParams: { from: "active-events", ...(event.eventEditWarning ? { editWarning: "1" } : {}) },
+      });
+    } catch (error) {
+      this.error = (error as { error?: { error?: string } })?.error?.error ??
+        (error instanceof Error ? error.message : "Could not save event changes.");
+    } finally { this.saving = false; this.refreshView(); }
   }
 
   get selectedTemplateRoles() {
@@ -133,6 +302,7 @@ export class EventCreatePage implements OnInit {
   }
 
   async createEvent() {
+    if (this.editId) return this.saveEditedEvent();
     if (this.saving) {
       return;
     }
@@ -586,7 +756,9 @@ export class EventCreatePage implements OnInit {
       }
     }
 
-    if (this.allowExtraCrew) {
+    if (this.editId) {
+      for (const extra of this.extraSlots) slots.push({ category: extra.category, group: "extra", label: extra.label, buttonLabel: extra.buttonLabel, capacity: Number(extra.capacity) });
+    } else if (this.allowExtraCrew) {
       slots.push({
         category: "Extra Crew",
         group: "extra",
@@ -601,24 +773,26 @@ export class EventCreatePage implements OnInit {
   private groupsForSubmit(): ActivityGroupInput[] {
     return [...this.fleets.map((fleet, index) => ({
       clientId: fleet.clientId,
+      existingId: fleet.existingId,
       kind: "FLEET" as const,
       name: fleet.name.trim() || `Fleet ${index + 1}`,
       ...this.scheduleForSubmit(fleet),
       ships: fleet.ships.map((ship, shipIndex) => ({
         shipDescription: ship.shipDescription?.trim() || undefined, name: ship.name.trim() || `Ship ${shipIndex + 1}`,
         roles: ship.roles.map((role) => ({
-          buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Crew",
-          capacity: this.safeCapacity(role.capacity),
+          existingId: role.existingId, buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Crew",
+          capacity: this.editId ? Number(role.capacity) : this.safeCapacity(role.capacity),
         })),
       })),
     })), ...this.groundTeams.map((team, index) => ({
       clientId: team.clientId,
+      existingId: team.existingId,
       kind: "GROUND" as const,
       name: team.name.trim() || `Ground Team ${index + 1}`,
       ...this.scheduleForSubmit(team),
       roles: team.roles.map((role) => ({
-        buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Ground Crew",
-        capacity: this.safeCapacity(role.capacity),
+        existingId: role.existingId, buttonLabel: role.buttonLabel?.trim() || undefined, label: role.label.trim() || "Ground Crew",
+        capacity: this.editId ? Number(role.capacity) : this.safeCapacity(role.capacity),
       })),
     }))];
   }
@@ -626,7 +800,7 @@ export class EventCreatePage implements OnInit {
   private scheduleForSubmit(group: ScheduleFields) {
     return {
       scheduleMode: group.scheduleMode,
-      startsAt: group.scheduleMode === "SPECIFIC_TIME" ? localDateTimeToIso(group.startsAt) : undefined,
+      startsAt: group.scheduleMode === "SPECIFIC_TIME" ? (group.originalStart && group.startsAt === isoToLocalDateTime(group.originalStart) ? group.originalStart : localDateTimeToIso(group.startsAt)) : undefined,
       predecessorClientId: group.scheduleMode === "AFTER_GROUP" ? group.predecessorClientId || undefined : undefined,
       timingNote: group.timingNote.trim() || undefined,
     };
@@ -661,7 +835,13 @@ export class EventCreatePage implements OnInit {
   private clearRemovedPredecessor(clientId?: string) {
     if (!clientId) return;
     for (const group of this.allActivityGroups()) {
-      if (group.predecessorClientId === clientId) group.predecessorClientId = "";
+      if (group.predecessorClientId === clientId) {
+        group.predecessorClientId = "";
+        if (group.scheduleMode === "AFTER_GROUP") {
+          group.scheduleMode = "AS_DIRECTED";
+          this.dependencyNotice = "Dependent schedules were changed to As directed because their preceding group was removed.";
+        }
+      }
     }
   }
 

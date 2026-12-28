@@ -51,6 +51,7 @@ export type EventSummary = CalendarFields & {
   canArchive?: boolean;
   archiveBlockedReason?: string | null;
   id: string;
+  updatedAt?: string;
   createdById: string;
   createdByName: string;
   name: string;
@@ -76,13 +77,14 @@ export type EventSummary = CalendarFields & {
     assignmentGroup: "ship" | "ground" | "extra";
     label: string;
     capacity: number;
-    assignments: Array<{ discordUserId: string; discordTag: string }>;
+    assignments: Array<{ id: string; discordUserId: string; discordTag: string }>;
   }>;
   raffles: Array<LootRaffleTiming & { items: unknown[] }>;
 };
 
 export type EventDetails = EventSummary & {
   isOwner: boolean;
+  eventEditWarning?: string;
   members: EventMember[];
   myAssignmentGroups: Array<"ship" | "ground" | "extra">;
   myAssignmentGroupIds: string[];
@@ -121,6 +123,7 @@ export type EventGroupSummary = {
 
 export type ActivityGroupInput = {
   clientId: string;
+  existingId?: string;
   kind: "FLEET" | "GROUND";
   name: string;
   scheduleMode: ScheduleMode;
@@ -130,9 +133,9 @@ export type ActivityGroupInput = {
   ships?: Array<{
     shipDescription?: string;
     name: string;
-    roles: Array<{ label: string; buttonLabel?: string; capacity: number }>;
+    roles: Array<{ existingId?: string; label: string; buttonLabel?: string; capacity: number }>;
   }>;
-  roles?: Array<{ label: string; buttonLabel?: string; capacity: number }>;
+  roles?: Array<{ existingId?: string; label: string; buttonLabel?: string; capacity: number }>;
 };
 
 export type CreatedEventDetails = EventDetails;
@@ -149,6 +152,16 @@ export type EventUpdate = CalendarFields & {
   description: string;
   startsAt: string | null;
   lootDurationHours?: number;
+  logoUrl?: string;
+  resourceLootPolicy?: ResourceLootPolicy;
+  resourceInstructions?: string;
+  lootInstructions?: string;
+  lootAwardMethod?: AwardMethod;
+  lootRepeatWinnerMode?: RepeatWinnerMode;
+  expectedUpdatedAt?: string;
+  confirmedRemovalIds?: string[];
+  groups?: ActivityGroupInput[];
+  extraCrewSlots?: Array<{ existingId?: string; category: string; label: string; capacity: number; buttonLabel?: string }>;
 };
 
 export type CreateEventInput = CalendarFields & {

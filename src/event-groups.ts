@@ -5,6 +5,7 @@ export type ActivityKind = "FLEET" | "GROUND";
 export type ScheduleMode = "EVENT_START" | "SPECIFIC_TIME" | "AFTER_GROUP" | "AS_DIRECTED";
 
 export type ActivityRoleSeed = {
+  existingId?: string;
   buttonLabel?: string;
   label: string;
   capacity: number;
@@ -12,6 +13,7 @@ export type ActivityRoleSeed = {
 
 export type ActivityGroupSeed = {
   key: string;
+  existingId?: string;
   kind: ActivityKind;
   name: string;
   scheduleMode: ScheduleMode;
@@ -33,7 +35,9 @@ const parseRole = (value: unknown, fallback: string): ActivityRoleSeed => {
     throw new Error("Every role capacity must be a whole number from 1 through 25.");
   }
 
+  if (record.existingId !== undefined && (typeof record.existingId !== "string" || !record.existingId)) throw new Error("Invalid existing role identifier.");
   return {
+    ...(typeof record.existingId === "string" ? { existingId: record.existingId } : {}),
     ...(cleanText(record.buttonLabel, "", 80) ? { buttonLabel: cleanText(record.buttonLabel, "", 80) } : {}),
     label: cleanText(record.label, fallback, 80),
     capacity,
@@ -52,6 +56,7 @@ export const normalizeActivityGroups = (value: unknown): ActivityGroupSeed[] => 
   const groups = value.map((item, groupIndex) => {
     const record = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
     const key = cleanText(record.clientId, `group-${groupIndex + 1}`, 80);
+    if (record.existingId !== undefined && (typeof record.existingId !== "string" || !record.existingId)) throw new Error("Invalid existing group identifier.");
     const kind: ActivityKind = record.kind === "GROUND" ? "GROUND" : "FLEET";
     const name = cleanText(record.name, kind === "FLEET" ? `Fleet ${groupIndex + 1}` : `Ground Team ${groupIndex + 1}`);
     const requestedMode = record.scheduleMode;
@@ -101,6 +106,7 @@ export const normalizeActivityGroups = (value: unknown): ActivityGroupSeed[] => 
 
     return {
       key,
+      ...(typeof record.existingId === "string" ? { existingId: record.existingId } : {}),
       kind,
       name,
       scheduleMode,

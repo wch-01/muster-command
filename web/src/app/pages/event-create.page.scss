@@ -93,3 +93,9 @@ ion-content {
 .signup { display: inline-block; max-width: 100%; background: #4752c4; color: white; border-radius: 5px; padding: 7px 12px; margin: 3px; }
 .signup.locked { background: #4e5058; }
 .signup.leave { background: #ba2933; }
+
+.builder-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.builder-fieldset button:disabled { opacity: .45; cursor: not-allowed; }
+
+.removal-confirmation { margin: 16px 0; padding: 16px; border: 1px solid #d97706; border-radius: 8px; background: #fff7ed; color: #431407; }
+.removal-confirmation ul { max-height: 250px; overflow-y: auto; }

@@ -199,7 +199,20 @@ export const publishEventAndCalendar = async (eventId: string) => {
   }
 };
 
-export const publishEventPanel = async (eventId: string) => {
+// Serialize panel writes and re-read the event for each queued publication so a slow
+// signup refresh cannot overwrite the roster just edited by the event owner.
+const eventPanelUpdates = new Map<string, Promise<boolean>>();
+export const publishEventPanel = (eventId: string): Promise<boolean> => {
+  const prior = eventPanelUpdates.get(eventId) ?? Promise.resolve(false);
+  const next = prior.catch(() => false).then(() => publishEventPanelLatest(eventId));
+  eventPanelUpdates.set(eventId, next);
+  void next.finally(() => {
+    if (eventPanelUpdates.get(eventId) === next) eventPanelUpdates.delete(eventId);
+  }).catch(() => undefined);
+  return next;
+};
+
+const publishEventPanelLatest = async (eventId: string) => {
   const settings = await loadSettings();
   if (!settings.discordEventPublishingEnabled) {
     return false;

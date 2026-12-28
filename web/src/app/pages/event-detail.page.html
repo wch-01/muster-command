@@ -13,7 +13,7 @@
       </div>
       <div class="toolbar-actions">
         <ion-button color="secondary" (click)="lootOpen = true">Loot</ion-button>
-        <ion-button *ngIf="event.isOwner && event.status === 'OPEN' && !draft" (click)="editEvent(event)">Edit Event</ion-button>
+        <ion-button *ngIf="event.isOwner && event.status === 'OPEN'" (click)="editEvent(event)">Edit Event</ion-button>
         <ion-button *ngIf="event.isOwner" color="danger" fill="outline" (click)="endEvent()" [disabled]="event.status !== 'OPEN' || busyAction === 'end'">
           {{ busyAction === "end" ? "Ending..." : "End Event" }}
         </ion-button>
@@ -35,27 +35,7 @@
         <span *ngIf="event.scheduledEventLocation"> · {{ event.scheduledEventLocation }} · {{ event.durationMinutes }} min</span>
       </p>
       <p role="alert" *ngIf="event.scheduledEventError">Discord sync failed · {{ event.scheduledEventError }}</p>
-      <ng-container *ngIf="event.status === 'OPEN'">
-        <fieldset class="event-editor" *ngIf="draft as form" [disabled]="savingEvent">
-          <legend>Edit event</legend>
-          <label>Event name<input required [(ngModel)]="form.name" /></label>
-          <label>Description<textarea rows="4" [(ngModel)]="form.description"></textarea></label>
-          <label>Loot claim window
-            <select [(ngModel)]="form.lootDurationHours">
-              <option [ngValue]="24">24 hours after event end</option>
-              <option [ngValue]="48">48 hours after event end</option>
-            </select>
-          </label>
-          <mc-local-date-time-input [(ngModel)]="form.startsAt" />
-          <p *ngIf="calendarChecked && !calendarEnabled && event.scheduledEventId">An admin must enable Discord calendar publishing for this server before you can edit this linked event.</p>
-          <mc-calendar-fields *ngIf="calendarEnabled" [fields]="form" [linked]="!!event.scheduledEventId" />
-          <p role="alert" *ngIf="editError">{{ editError }}</p>
-          <div>
-            <ion-button [disabled]="savingEvent || !form.name.trim() || (!!event.scheduledEventId && !calendarEnabled)" (click)="saveEvent()">{{ savingEvent ? 'Saving…' : calendarEnabled && form.publishScheduledEvent ? 'Save and sync' : 'Save changes' }}</ion-button>
-            <ion-button [disabled]="savingEvent" fill="outline" (click)="draft = undefined">Cancel</ion-button>
-          </div>
-        </fieldset>
-      </ng-container>
+      <p role="alert" *ngIf="editWarning">Changes saved. A Discord announcement could not be refreshed.</p>
     </section>
 
     <section class="event-hero">

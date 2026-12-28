@@ -18,6 +18,7 @@ export const assignUserToSlot = async (input: {
   }
 
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "Event" WHERE id = ${initialSlot.eventId} FOR NO KEY UPDATE`);
     await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`${initialSlot.eventId}:${input.discordUserId}`}))`);
     await tx.$queryRaw(Prisma.sql`SELECT id FROM "CrewSlot" WHERE id = ${input.slotId} FOR UPDATE`);
 

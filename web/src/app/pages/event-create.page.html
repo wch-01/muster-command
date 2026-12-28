@@ -1,12 +1,20 @@
-<app-menu active="create-event" />
+<app-menu [active]="editId ? 'active-events' : 'create-event'" />
 
 <ion-content>
   <div class="site-page-frame">
   <main class="page-shell event-create-page">
-    <app-event-tabs active="create-event" />
+    <app-event-tabs *ngIf="!editId" active="create-event" />
+    <header *ngIf="editId">
+      <ion-button fill="clear" color="medium" (click)="cancelEdit()" [disabled]="saving">&larr; Back to Event</ion-button>
+      <h1>Edit Event</h1>
+      <p class="muted">Update the full event. Existing signups are retained unless you remove their roles and explicitly confirm. A retained role cannot be reduced below its signed-up crew.</p>
+      <p role="alert" class="error-panel" *ngIf="!editReady && error">{{ error }}</p>
+      <p *ngIf="!editReady && !error">Loading event...</p>
+    </header>
 
-    <ion-card class="compact-card create-card">
+    <ion-card class="compact-card create-card" *ngIf="!editId || editReady">
       <ion-card-content>
+        <fieldset [disabled]="saving || !!removalConfirmation" class="builder-fieldset">
         <section class="create-form-grid">
           <label class="form-field">
             <span class="field-label">Event name</span>
@@ -15,7 +23,7 @@
           <div class="form-field">
             <mc-local-date-time-input [(ngModel)]="form.startsAt" />
           </div>
-          <label class="form-field">
+          <label class="form-field" *ngIf="!editId">
             <span class="field-label">Event template</span>
             <select [(ngModel)]="form.preset" (change)="presetChanged()">
               <option *ngFor="let template of templates" [value]="template.id">{{ template.name }}</option>
@@ -37,7 +45,7 @@
             <span class="field-label">Description</span>
             <textarea rows="4" [(ngModel)]="form.description"></textarea>
           </label>
-          <mc-calendar-fields class="form-span-two" *ngIf="scheduledEventsEnabled" [fields]="form" />
+          <mc-calendar-fields class="form-span-two" *ngIf="scheduledEventsEnabled" [fields]="form" [linked]="!!originalEvent?.scheduledEventId" />
           <section class="loot-settings form-span-two">
             <div class="builder-heading">
               <div>
@@ -85,7 +93,7 @@
               <h2>Crew settings</h2>
               <p class="muted">Configure extra capacity, fleets, ships, ground teams, and their player roles.</p>
             </div>
-            <label class="toggle-field">
+            <label class="toggle-field" *ngIf="!editId">
               <input type="checkbox" [(ngModel)]="allowExtraCrew" />
               <span>Allow Extra Crew</span>
               <input *ngIf="allowExtraCrew" class="capacity-input" type="number" min="1" max="25" [(ngModel)]="extraCrewCapacity" aria-label="Extra crew capacity" />
@@ -164,8 +172,9 @@
                 <div class="roles-heading"><span>Player roles</span><span>Slots</span><span></span></div>
                 <div class="role-row" *ngFor="let role of ship.roles; let roleIndex = index">
                   <label class="form-field compact-field"><span class="sr-only">Role name</span><input type="text" [(ngModel)]="role.label" /></label>
-                  <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" min="1" max="25" [(ngModel)]="role.capacity" /></label>
+                  <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" max="25" [(ngModel)]="role.capacity" [min]="role.occupants || 1" /></label>
                   <button class="text-button danger-text" type="button" (click)="removeShipRole(ship, roleIndex)">Remove</button>
+                  <small *ngIf="role.occupants" style="grid-column: 1 / -1">{{ role.occupants }} signed up</small>
                   <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" placeholder="Use automatic label" /></label>
                 </div>
                 <footer class="unit-footer">
@@ -215,9 +224,10 @@
             <div class="roles-heading"><span>Player roles</span><span>Slots</span><span></span></div>
             <div class="role-row" *ngFor="let role of team.roles; let roleIndex = index">
               <label class="form-field compact-field"><span class="sr-only">Role name</span><input type="text" [(ngModel)]="role.label" /></label>
-              <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" min="1" max="25" [(ngModel)]="role.capacity" /></label>
+              <label class="form-field compact-field"><span class="sr-only">Role slots</span><input type="number" max="25" [(ngModel)]="role.capacity" [min]="role.occupants || 1" /></label>
               <button class="text-button danger-text" type="button" (click)="removeGroundRole(team, roleIndex)">Remove</button>
-              <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" placeholder="Use automatic label" /></label>
+              <small *ngIf="role.occupants" style="grid-column: 1 / -1">{{ role.occupants }} signed up</small>
+                  <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" placeholder="Use automatic label" /></label>
             </div>
             <footer class="unit-footer"><span class="muted">Role slots {{ roleTotal(team.roles) }} / planned team {{ team.crewCount }}</span><button class="text-button" type="button" (click)="addGroundRole(team)">+ Add role</button></footer>
           </article>
@@ -225,14 +235,36 @@
           <button class="mini-button primary section-add-button" type="button" (click)="addGroundTeam()">+ Add Ground Team</button>
         </section>
 
+        <section class="crew-builder" *ngIf="editId">
+          <div class="builder-heading"><h2>Extra Crew</h2></div>
+          <div class="role-row" *ngFor="let role of extraSlots; let i = index">
+            <label class="form-field"><span class="field-label">Role label</span><input [(ngModel)]="role.label" /></label>
+            <label class="form-field"><span class="field-label">Slots</span><input type="number" [min]="role.occupants || 1" max="25" [(ngModel)]="role.capacity" /></label>
+            <button type="button" class="text-button danger-text" (click)="removeExtraSlot(i)">Remove</button>
+            <small *ngIf="role.occupants">{{ role.occupants }} signed up</small>
+            <label class="form-field" style="grid-column: 1 / -1">Category<input [(ngModel)]="role.category" /></label>
+            <label class="form-field" style="grid-column: 1 / -1">Discord button label (optional)<input maxlength="80" [(ngModel)]="role.buttonLabel" /></label>
+          </div>
+          <button type="button" class="mini-button primary" (click)="addExtraSlot()">+ Add Extra Crew</button>
+        </section>
+        <p class="muted" *ngIf="dependencyNotice">{{ dependencyNotice }}</p>
         <div class="create-actions">
-          <ion-button expand="block" (click)="createEvent()" [disabled]="saving || !form.name.trim() || !previewSlots().length">{{ saving ? "Creating..." : "Create Event" }}</ion-button>
+          <ion-button expand="block" (click)="createEvent()" [disabled]="saving || !!removalConfirmation || !form.name.trim() || !previewSlots().length || (!!originalEvent?.scheduledEventId && !scheduledEventsEnabled)">{{ editId ? (saving ? "Saving..." : "Save changes") : (saving ? "Creating..." : "Create Event") }}</ion-button>
+          <ion-button *ngIf="editId" fill="outline" (click)="cancelEdit()" [disabled]="saving || !!removalConfirmation">Cancel</ion-button>
         </div>
-        <div class="error-panel" *ngIf="error">{{ error }}</div>
+        </fieldset>
+        <section *ngIf="removalConfirmation as affected" class="removal-confirmation" role="alertdialog" aria-labelledby="crew-removal-title">
+          <h2 id="crew-removal-title">Confirm crew signup removal</h2>
+          <p>Saving will remove {{ affected.length }} signup(s) from their deleted roles. Other signups and existing loot records, including bids, will remain.</p>
+          <ul><li *ngFor="let signup of affected"><strong>{{ signup.name }}</strong> · {{ signup.role }}</li></ul>
+          <ion-button color="danger" (click)="confirmRemoval()">Remove signups and save</ion-button>
+          <ion-button fill="outline" (click)="cancelRemovalConfirmation()">Keep editing</ion-button>
+        </section>
+        <div class="error-panel" role="alert" *ngIf="error">{{ error }}</div>
       </ion-card-content>
     </ion-card>
 
-    <section class="discord-preview" aria-label="Discord announcement preview">
+    <section *ngIf="!editId || editReady" class="discord-preview" aria-label="Discord announcement preview">
       <small>Discord announcement preview · OPEN</small>
       <h2>{{ form.name || "New Star Citizen Event" }}</h2>
       <p *ngIf="form.startsAt" [title]="'All times are shown in 24-hour format and in your local timezone (' + timeZoneLabel + ').'">Starts: {{ form.startsAt | dateTime24 }} (local time)</p>
@@ -244,15 +276,16 @@
         <div class="slot-preview" *ngFor="let ship of fleet.ships; index as i">
           <strong>{{ ship.name.trim() || "Ship " + (i + 1) }}</strong>
           <p *ngIf="ship.shipDescription">{{ ship.shipDescription }}</p>
-          <p *ngFor="let role of ship.roles"><strong>{{ role.label.trim() || "Crew" }}</strong> (0/{{ role.capacity }}): Open ×{{ role.capacity }}</p>
+          <p *ngFor="let role of ship.roles"><strong>{{ role.label.trim() || "Crew" }}</strong> ({{ role.occupants || 0 }}/{{ role.capacity }}): Open ×{{ role.capacity - (role.occupants || 0) }}</p>
         </div>
       </section>
       <section class="preview-group" *ngFor="let team of groundTeams; index as i">
         <h3>{{ team.name.trim() || "Ground Team " + (i + 1) }}</h3>
         <em>{{ scheduleDescription(team) }}</em>
         <p *ngIf="team.scheduleMode !== 'AS_DIRECTED' && team.timingNote">{{ team.timingNote }}</p>
-        <p *ngFor="let role of team.roles"><strong>{{ role.label.trim() || "Ground Crew" }}</strong> (0/{{ role.capacity }}): Open ×{{ role.capacity }}</p>
+        <p *ngFor="let role of team.roles"><strong>{{ role.label.trim() || "Ground Crew" }}</strong> ({{ role.occupants || 0 }}/{{ role.capacity }}): Open ×{{ role.capacity - (role.occupants || 0) }}</p>
       </section>
+      <p *ngFor="let extra of extraSlots">{{ extra.label }} ({{ extra.occupants || 0 }}/{{ extra.capacity }})</p>
       <p *ngIf="allowExtraCrew">Extra Crew (0/{{ extraCrewCapacity }}): Open ×{{ extraCrewCapacity }}</p>
       <ng-container *ngIf="pages as preview">
         <h3>Discord signup</h3>

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
+import { editOpenEvent, EventEditConflict, normalizeExtraSlots, normalizeConfirmedRemovals } from "./events/event-edit.js";
 import { createEvent, endEvent, eventInclude } from "./events/event-service.js";
 import { addLootItems, drawRaffleByEventId, extendLootWindow, LOOT_EXTENSION_HOURS, lootInclude, updateLootItem } from "./loot/loot-service.js";
 import { type SlotPresetName, slotPresets, type SlotSeed } from "./slot-presets.js";
@@ -776,6 +777,8 @@ export const handleApiRequest = async (
       }
       const body = await readJsonBody<CalendarInput & {
         name?: string; description?: string | null; startsAt?: string | null; lootDurationHours?: unknown;
+        logoUrl?: string | null; resourceLootPolicy?: string; resourceInstructions?: string | null; lootInstructions?: string | null;
+        lootAwardMethod?: string; lootRepeatWinnerMode?: string; expectedUpdatedAt?: string; groups?: unknown; extraCrewSlots?: unknown; confirmedRemovalIds?: unknown;
       }>(request).catch(() => null);
       if (!body || typeof body.name !== "string" || !body.name.trim() ||
           (body.description != null && typeof body.description !== "string")) {
@@ -783,8 +786,28 @@ export const handleApiRequest = async (
         return true;
       }
       let lootDurationHours, startsAt, calendar;
+      let roster: Parameters<typeof editOpenEvent>[0]["roster"];
+      let expectedUpdatedAt = current.updatedAt;
+      if (body.expectedUpdatedAt !== undefined) {
+        const parsed = typeof body.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt) : new Date(NaN);
+        if (!Number.isFinite(parsed.getTime()) || parsed.getTime() !== current.updatedAt.getTime()) {
+          json(response, 409, { error: "This event was changed. Reload the editor and try again." }); return true;
+        }
+        expectedUpdatedAt = parsed;
+      }
       try {
         lootDurationHours = parseLootDurationUpdate(body.lootDurationHours);
+        if (body.startsAt != null && typeof body.startsAt !== "string") throw new Error("Invalid event start time.");
+        for (const field of ["logoUrl", "resourceInstructions", "lootInstructions"] as const) {
+          if (body[field] != null && typeof body[field] !== "string") throw new Error("Invalid event text field.");
+        }
+        if (body.resourceLootPolicy !== undefined && !["ANY", "REFINED_ONLY", "RAW_ONLY", "NONE", "CUSTOM"].includes(body.resourceLootPolicy)) throw new Error("Invalid resource policy.");
+        if (body.lootAwardMethod !== undefined && !["FULL_QUANTITY", "INDIVIDUAL_UNITS"].includes(body.lootAwardMethod)) throw new Error("Invalid loot award method.");
+        if (body.lootRepeatWinnerMode !== undefined && !["DIFFERENT_WINNERS", "ALLOW_REPEATS"].includes(body.lootRepeatWinnerMode)) throw new Error("Invalid repeat winner mode.");
+        if (body.groups !== undefined || body.extraCrewSlots !== undefined || body.confirmedRemovalIds !== undefined) {
+          if (!body.expectedUpdatedAt || !Array.isArray(body.groups) || !Array.isArray(body.extraCrewSlots)) throw new Error("Full roster editing requires an event revision, groups and extra crew slots.");
+          roster = { seeds: body.groups.length ? normalizeActivityGroups(body.groups) : [], extras: normalizeExtraSlots(body.extraCrewSlots), confirmedRemovalIds: normalizeConfirmedRemovals(body.confirmedRemovalIds) };
+        }
         startsAt = body.startsAt === undefined ? current.startsAt ?? undefined : parseEventStart(body.startsAt);
         const enabled = (await loadSettings()).scheduledEventsByGuild?.[current.guildId] === true;
         if (!enabled && current.scheduledEventId) throw new Error("Enable Discord Events before editing this linked event.");
@@ -798,18 +821,48 @@ export const handleApiRequest = async (
         json(response, 403, { error: "Discord Create Events required. Linking requires Manage Events." });
         return true;
       }
-      const changed = await prisma.event.updateMany({
-        where: { id: current.id, status: "OPEN", updatedAt: current.updatedAt },
-        data: { name: body.name.trim(), description: body.description === undefined ? current.description :
-          body.description?.trim() || null, startsAt: startsAt ?? null, ...calendar, scheduledEventError: null,
-          ...(lootDurationHours === undefined ? {} : { lootDurationHours }) },
-      });
-      if (!changed.count) {
-        json(response, 409, { error: "Event changed. Refresh and retry." });
-        return true;
+      try {
+        await editOpenEvent({
+          eventId: current.id, guildId: current.guildId, ownerId: user.id, expectedUpdatedAt, roster,
+          data: { name: body.name.trim(), description: body.description === undefined ? current.description : body.description?.trim() || null,
+            startsAt: startsAt ?? null, ...calendar, scheduledEventError: null,
+            ...(lootDurationHours === undefined ? {} : { lootDurationHours }),
+            ...(body.logoUrl === undefined ? {} : { logoUrl: body.logoUrl?.trim() || null }),
+            ...(body.resourceLootPolicy === undefined ? {} : { resourceLootPolicy: body.resourceLootPolicy }),
+            ...(body.resourceInstructions === undefined ? {} : { resourceInstructions: body.resourceInstructions?.trim() || null }),
+            ...(body.lootInstructions === undefined ? {} : { lootInstructions: body.lootInstructions?.trim() || null }),
+            ...(body.lootAwardMethod === undefined ? {} : { lootAwardMethod: body.lootAwardMethod }),
+            ...(body.lootRepeatWinnerMode === undefined ? {} : { lootRepeatWinnerMode: body.lootRepeatWinnerMode }),
+          },
+        });
+      } catch (error) {
+        if (error instanceof EventEditConflict) { json(response, 409, { error: error.message }); return true; }
+        throw error;
       }
-      await publishEventAndCalendar(current.id);
-      jsonAndNotifyEventsChanged(response, 200, await eventDetails(current.id, eventContext));
+      let eventEditWarning: string | undefined;
+      try { await publishEventAndCalendar(current.id); }
+      catch (error) {
+        console.warn("Event saved but Discord sync failed:", error);
+        eventEditWarning = "Changes saved. The Discord announcement could not be refreshed.";
+      }
+      // Refresh only already-published open loot panels. Editing must not create another loot post.
+      if ((await loadSettings()).discordEventPublishingEnabled &&
+          (body.name.trim() !== current.name || body.resourceLootPolicy !== undefined ||
+           body.resourceInstructions !== undefined || body.lootInstructions !== undefined)) {
+        const publishedPools = await prisma.lootRaffle.findMany({
+          where: { eventId: current.id, status: "OPEN", messageId: { not: null }, channelId: { not: null } },
+          select: { id: true },
+        });
+        for (const pool of publishedPools) {
+          try {
+            if (!await refreshLootDeadline(pool.id)) throw new Error("Existing loot message unavailable.");
+          } catch (error) {
+            console.warn("Event saved but loot panel refresh failed:", error);
+            eventEditWarning = "Changes saved. A Discord announcement could not be refreshed.";
+          }
+        }
+      }
+      jsonAndNotifyEventsChanged(response, 200, { ...await eventDetails(current.id, eventContext), eventEditWarning });
       return true;
     }
     if (request.method === "GET" && eventMatch) {

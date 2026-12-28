@@ -16,6 +16,7 @@ export const routes: Routes = [
   { path: "events", component: EventCreatePage },
   { path: "active-events", component: EventListPage, data: { mode: "active" } },
   { path: "past-events", component: EventListPage, data: { mode: "past" } },
+  { path: "events/:id/edit", component: EventCreatePage },
   { path: "events/:id", component: EventDetailPage },
   { path: "templates", component: TemplatesPage },
   { path: "bot-commands", component: BotCommandsPage },

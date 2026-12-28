@@ -1,8 +1,3 @@
-import { CalendarFieldsComponent } from "../components/calendar-fields.component";
-import { LocalDateTimeInputComponent } from "../components/local-date-time-input.component";
-import { calendarInput } from "../utils/event-publishing";
-import { isoToLocalDateTime, localDateTimeToIso } from "../utils/event-time";
-import type { EventUpdate } from "../services/api.service";
 import { CommonModule, Location } from "@angular/common";
 import { ChangeDetectorRef, Component, Input, OnDestroy, OnInit } from "@angular/core";
 import { FormsModule } from "@angular/forms";
@@ -30,8 +25,6 @@ type AssignmentGroup = "ship" | "ground" | "extra";
   standalone: true,
   imports: [
     CommonModule,
-    CalendarFieldsComponent,
-    LocalDateTimeInputComponent,
     DateTime24Pipe,
     FormsModule,
     AppMenuComponent,
@@ -79,6 +72,7 @@ export class EventDetailPage implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.configureOrigin();
+    this.editWarning = this.route.snapshot.queryParamMap.get("editWarning") === "1";
     this.lootOpen = this.route.snapshot.queryParamMap.get("loot") === "1";
     this.loadEvent();
     this.stream = new EventSource("/api/events/stream");
@@ -86,6 +80,7 @@ export class EventDetailPage implements OnInit, OnDestroy {
   }
 
   ionViewDidEnter() {
+    this.loadEvent();
     this.stopCountdown();
     this.countdownNow = Date.now();
     this.countdownTimer = setInterval(() => {
@@ -185,71 +180,11 @@ export class EventDetailPage implements OnInit, OnDestroy {
     }
   }
 
-  draft?: EventUpdate;
-  private initialLootDurationHours?: number;
-  calendarChecked = false;
-  calendarEnabled = false;
-  editError = "";
-  savingEvent = false;
+  editWarning = false;
 
   editEvent(event: EventDetails) {
-    this.editError = "";
-    this.calendarChecked = false;
-    this.calendarEnabled = false;
-    this.initialLootDurationHours = event.lootDurationHours;
-    this.draft = {
-      name: event.name,
-      description: event.description ?? "",
-      startsAt: isoToLocalDateTime(event.startsAt),
-      lootDurationHours: event.lootDurationHours,
-      publishScheduledEvent: event.publishScheduledEvent ?? false,
-      scheduledEventId: event.scheduledEventId,
-      scheduledEventLocation: event.scheduledEventLocation,
-      durationMinutes: event.durationMinutes ?? 120,
-    };
-    this.api.listTemplates().subscribe({
-      next: result => {
-        this.calendarChecked = true;
-        this.calendarEnabled = result.scheduledEventsEnabled === true;
-        this.changeDetector.detectChanges();
-      },
-      error: () => {
-        this.editError = "Could not check Discord calendar settings. Cancel and reopen to retry.";
-        this.changeDetector.detectChanges();
-      },
-    });
-  }
-
-  saveEvent() {
-    if (!this.draft || this.savingEvent || !this.event?.isOwner || this.event.status !== "OPEN") return;
-    this.editError = "";
-    let input: EventUpdate;
-    try {
-      const startsAt = localDateTimeToIso(this.draft.startsAt ?? "") ?? null;
-      input = {
-        name: this.draft.name.trim(), description: this.draft.description.trim(), startsAt,
-        ...(this.draft.lootDurationHours !== this.initialLootDurationHours
-          ? { lootDurationHours: this.draft.lootDurationHours } : {}),
-        ...(this.calendarEnabled ? calendarInput(this.draft, startsAt) : {}),
-      };
-    } catch (error) {
-      this.editError = error instanceof Error ? error.message : "Check the schedule.";
-      return;
-    }
-    this.savingEvent = true;
-    this.api.updateEvent(this.event.id, input).subscribe({
-      next: event => {
-        this.event = event;
-        this.draft = undefined;
-        this.savingEvent = false;
-        this.changeDetector.detectChanges();
-      },
-      error: error => {
-        this.editError = error.error?.error ?? "Could not save event changes.";
-        this.savingEvent = false;
-        this.changeDetector.detectChanges();
-      },
-    });
+    if (!event.isOwner || event.status !== "OPEN") return;
+    void this.router.navigate(["/events", event.id, "edit"]);
   }
 
   loadEvent() {

@@ -1,4 +1,4 @@
-# Latest release: [Muster Command v1.1.1](hotfix-1.1.1-release-notes.md)
+# Latest release: [Muster Command v1.1.2](hotfix-1.1.2-release-notes.md)
 
 # Muster Command v1.1.0
 
